@@ -150,7 +150,7 @@ func (m Model) View() string {
 	pg := m.centerPage(lay)
 	center, selLine := pg.lines, pg.selLine
 	curCard := m.cardIndex(pg.cards)
-	centerRnu := m.showRelativeNumbers() && m.focus == focusCenter && m.mode == modeNormal && !m.replying() && curCard >= 0
+	centerRnu := m.showRelativeNumbers() && m.panelFocused(focusCenter) && m.mode == modeNormal && !m.replying() && curCard >= 0
 	blankMargin := "  "
 	selBar := sBlue.Render("▌") + " "
 	if centerRnu {
@@ -243,27 +243,35 @@ func (m Model) View() string {
 	} else {
 		center = box(center, centerW, bodyH)
 	}
+	panelBg, centerBg := cPanel, cBg
+	if m.blurred {
+		panelBg, centerBg = cDeep, cDeep
+	}
 	rows := make([]string, bodyH)
 	if lay.overlay && lay.drawer != drawerNone {
 		dw := lay.drawerW
 		backW := w - dw - 1
-		border := paint(sBlue.Render("┃"), cPanel)
+		borderStyle := sBlue
+		if m.blurred {
+			borderStyle = sLine
+		}
+		border := paint(borderStyle.Render("┃"), panelBg)
 		switch lay.drawer {
 		case drawerLeft:
 			panel := box(m.viewSide(dw, bodyH), dw, bodyH)
 			for i := 0; i < bodyH; i++ {
 				back := pad(ansi.Strip(ansi.Cut(center[i], dw+1, w)), backW)
-				rows[i] = paint(panel[i], cPanel) + border + paint(sSubtle.Render(back), cDeep)
+				rows[i] = paint(panel[i], panelBg) + border + paint(sSubtle.Render(back), cDeep)
 			}
 		case drawerRight:
 			panel := box(indent(m.viewSessionsPane(dw-2, bodyH), 1), dw, bodyH)
 			for i := 0; i < bodyH; i++ {
 				back := pad(ansi.Strip(ansi.Cut(center[i], 0, backW)), backW)
-				rows[i] = paint(sSubtle.Render(back), cDeep) + border + paint(panel[i], cPanel)
+				rows[i] = paint(sSubtle.Render(back), cDeep) + border + paint(panel[i], panelBg)
 			}
 		}
 	} else {
-		sep := paint(sLine.Render("│"), cPanel)
+		sep := paint(sLine.Render("│"), panelBg)
 		var side []string
 		if sideW > 0 {
 			side = box(m.viewSide(sideW, bodyH), sideW, bodyH)
@@ -273,12 +281,12 @@ func (m Model) View() string {
 			right = box(indent(m.viewSessionsPane(rightW-2, bodyH), 1), rightW, bodyH)
 		}
 		for i := 0; i < bodyH; i++ {
-			r := paint(center[i], cBg)
+			r := paint(center[i], centerBg)
 			if sideW > 0 {
-				r = paint(side[i], cPanel) + sep + r
+				r = paint(side[i], panelBg) + sep + r
 			}
 			if wide {
-				r += sep + paint(right[i], cPanel)
+				r += sep + paint(right[i], panelBg)
 			}
 			rows[i] = r
 		}
@@ -291,7 +299,7 @@ func (m Model) View() string {
 			}
 		}
 	}
-	return paint(m.viewHeader(w), cPanel) + "\n" + strings.Join(rows, "\n") + "\n" + paint(m.viewFooter(w), cPanel)
+	return paint(m.viewHeader(w), panelBg) + "\n" + strings.Join(rows, "\n") + "\n" + paint(m.viewFooter(w), panelBg)
 }
 
 // cardAt returns the card rendered at body row ry in the middle pane.
@@ -338,15 +346,28 @@ func (m Model) viewHeader(w int) string {
 	now := m.opt.Now()
 	r := core.Roll(m.sessions, now)
 	inbox := len(m.sessionsIn(sideItem{kind: sideInbox}))
-	left := sBrand.Render(" e_ ") + " " + sBold.Render("ephor")
-	if crumb := m.crumb(); crumb != "" {
-		left += sSubtle.Render(" / ") + sBlue.Render(crumb)
-	}
-	if m.zen && m.width >= wideEnough {
-		left += "  " + sPill.Render(" zen ")
-	}
-	if m.docked != "" {
-		left += "  " + sTeal.Background(cRaised).Render(" ⇄ "+trunc(m.dockedTitle, 18)+" ")
+	var left string
+	if m.blurred {
+		left = sSubtle.Background(cRaised).Render(" e_ ") + " " + sMuted.Render("ephor")
+		if crumb := m.crumb(); crumb != "" {
+			left += sSubtle.Render(" / ") + sMuted.Render(crumb)
+		}
+		if m.docked != "" {
+			left += "  " + sTeal.Bold(true).Background(cRaised).Render(" → IN AGENT: "+trunc(m.dockedTitle, 18)+" ")
+		} else {
+			left += "  " + sSubtle.Background(cRaised).Render(" unfocused ")
+		}
+	} else {
+		left = sBrand.Render(" e_ ") + " " + sBold.Render("ephor")
+		if crumb := m.crumb(); crumb != "" {
+			left += sSubtle.Render(" / ") + sBlue.Render(crumb)
+		}
+		if m.zen && m.width >= wideEnough {
+			left += "  " + sPill.Render(" zen ")
+		}
+		if m.docked != "" {
+			left += "  " + sTeal.Background(cRaised).Render(" ⇄ "+trunc(m.dockedTitle, 18)+" ")
+		}
 	}
 	if !m.loaded {
 		return spread(" "+left, sSubtle.Render("looking for agents…")+" ", w)
@@ -398,6 +419,15 @@ func (m Model) viewFooter(w int) string {
 	}
 	if m.loadErr != nil {
 		return pad(" "+sRed.Render("Could not read tmux: "+m.loadErr.Error()), w)
+	}
+	if m.blurred && !m.statusErr {
+		if m.docked != "" {
+			msg := " " + sTeal.Bold(true).Render("→ Typing in "+trunc(m.dockedTitle, 24)) +
+				sSubtle.Render("  ·  ") + sMuted.Render("ctrl-h returns to ephor") +
+				sSubtle.Render("  ·  ") + sSubtle.Render("V undocks")
+			return pad(msg, w)
+		}
+		return pad(" "+sSubtle.Render("Unfocused  ·  ctrl-h or click to focus ephor"), w)
 	}
 	if m.status != "" {
 		st := sMuted
@@ -575,10 +605,10 @@ func (m Model) buildSide(w, h int) ([]string, []int) {
 		itemAt = append(itemAt, idx)
 	}
 	kicker := sSubtle.Bold(true)
-	if m.focus == focusSide {
+	if m.panelFocused(focusSide) {
 		kicker = sBlue.Bold(true)
 	}
-	showRnu := m.showRelativeNumbers() && m.focus == focusSide && m.mode == modeNormal
+	showRnu := m.showRelativeNumbers() && m.panelFocused(focusSide) && m.mode == modeNormal
 	sel := 0
 	add := func(i int, glyph, label, right string) {
 		active := i == m.sideIdx
@@ -598,7 +628,7 @@ func (m Model) buildSide(w, h int) ([]string, []int) {
 			sel = len(lines)
 			bg := cRaised
 			bar := sLine.Render("│")
-			if m.focus == focusSide {
+			if m.panelFocused(focusSide) {
 				bg = cSelection
 				bar = sBlue.Render("▌")
 			}
@@ -1489,11 +1519,11 @@ func (m Model) crumb() string {
 func (m Model) buildSessionsPane(w, h int) ([]string, []int) {
 	v := m.visible()
 	titleStyle := sMuted.Bold(true)
-	if m.focus == focusSessions {
+	if m.panelFocused(focusSessions) {
 		titleStyle = sTitle
 	}
 	pill := fmt.Sprintf(" %d ", len(v))
-	if len(v) > 0 && (m.focus == focusSessions || len(v)*2 > h/2) {
+	if len(v) > 0 && (m.panelFocused(focusSessions) || len(v)*2 > h/2) {
 		pill = fmt.Sprintf(" %d/%d ", m.sessIdx+1, len(v))
 	}
 	head := spread(titleStyle.Render("Sessions"), sPill.Render(pill), w)
@@ -1551,7 +1581,7 @@ func (m Model) buildSessionRows(w, maxRows int) ([]string, int, []int) {
 		}
 		return []string{sSubtle.Render("No sessions here.")}, 0, []int{-1}
 	}
-	showRnu := m.showRelativeNumbers() && m.focus == focusSessions && m.mode == modeNormal
+	showRnu := m.showRelativeNumbers() && m.panelFocused(focusSessions) && m.mode == modeNormal
 	prefixW := 2
 	if showRnu {
 		prefixW = 3
@@ -1594,7 +1624,7 @@ func (m Model) buildSessionRows(w, maxRows int) ([]string, int, []int) {
 			selRow = len(rows)
 			bg := cRaised
 			bar := sLine.Render("│")
-			if m.focus == focusSessions {
+			if m.panelFocused(focusSessions) {
 				bg = cSelection
 				bar = sBlue.Render("▌")
 			}

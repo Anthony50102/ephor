@@ -100,6 +100,13 @@ while `h` / `space e` slides the projects drawer over the left edge and `l` /
 outside closes the drawer). On wide screens outside zen mode, `space e` and
 `space l` toggle the pinned side panels.
 
+Ephor dims itself when keyboard focus leaves its pane (it uses terminal focus
+events, so tmux needs `set -g focus-events on`). While an agent is docked and
+focused, the header shows `→ IN AGENT: <name>` and the footer shows how to get
+back. For a matching cue on the agent side, give tmux a bright active pane
+border, for example `set -g pane-active-border-style 'fg=#82aaff'` with
+`set -g pane-border-lines heavy`.
+
 | Key | Action |
 | --- | --- |
 | `j` / `k`, `gg` / `G` | move in the focused panel: projects, cards, or sessions |

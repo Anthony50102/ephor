@@ -213,6 +213,7 @@ type Model struct {
 	docked      string // pane ID of the agent docked beside us
 	dockedTitle string
 	dockedAt    time.Time
+	blurred     bool // true when tmux/terminal focus is in another pane (e.g. docked agent)
 
 	JumpTarget *tmux.Pane
 }
@@ -318,7 +319,7 @@ func Run(src core.Sources, opt Options) (*tmux.Pane, error) {
 	}
 	opt.Type = src.Tmux.Type
 	opt.Screen = src.Tmux.Screen
-	final, err := tea.NewProgram(New(opt), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	final, err := tea.NewProgram(New(opt), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithReportFocus()).Run()
 	if err != nil {
 		return nil, err
 	}
@@ -592,6 +593,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.ensureCard()
 		}
 		return m, nil
+	case tea.BlurMsg:
+		m.blurred = true
+		return m, nil
+	case tea.FocusMsg:
+		m.blurred = false
+		return m, nil
 	case sessionsMsg:
 		m.refreshing = false
 		m.loaded = true
@@ -673,8 +680,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	case tea.MouseMsg:
+		if msg.Action == tea.MouseActionPress {
+			m.blurred = false
+		}
 		return m.updateMouse(msg)
 	case tea.KeyMsg:
+		m.blurred = false
 		switch m.mode {
 		case modeInput:
 			return m.updateInput(msg)

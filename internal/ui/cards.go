@@ -58,9 +58,15 @@ func (p *page) addPart(ls []string, cs []cardRef) {
 	p.lines = append(p.lines, ls...)
 }
 
+// panelFocused reports whether panel f has active keyboard focus (and Ephor's
+// own terminal pane is focused).
+func (m Model) panelFocused(f focus) bool {
+	return !m.blurred && m.focus == f
+}
+
 // cardSel reports whether the card is the highlighted one.
 func (m Model) cardSel(id string) bool {
-	return m.focus == focusCenter && m.cardID == id && m.mode == modeNormal
+	return m.panelFocused(focusCenter) && m.cardID == id && m.mode == modeNormal
 }
 
 // cardBorder is a frame color, turned blue when the card is highlighted.

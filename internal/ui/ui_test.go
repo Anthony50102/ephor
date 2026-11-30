@@ -811,8 +811,22 @@ func TestDockAgent(t *testing.T) {
 	other := map[string]string{"%a": "%b", "%b": "%a"}[sel.Pane.PaneID]
 
 	h.keys("v")
-	h.mustSee("Docked " + sel.Title())
-	h.keys("u") // clears the status so the footer shows
+	h.mustSee("→ IN AGENT: "+sel.Title(), "→ Typing in "+sel.Title())
+	if !h.m.blurred {
+		t.Fatal("docking should mark ephor blurred because tmux moves focus to the docked pane")
+	}
+	// Returning focus to ephor restores the active header, status, and selection bar.
+	h.send(tea.FocusMsg{})
+	if h.m.blurred {
+		t.Fatal("FocusMsg should clear blurred state")
+	}
+	h.mustSee("Docked "+sel.Title(), "⇄ "+sel.Title())
+	h.send(tea.BlurMsg{})
+	h.mustSee("→ IN AGENT: "+sel.Title(), "→ Typing in "+sel.Title())
+	h.keys("u") // keypress also restores focus and clears status so the footer shows
+	if h.m.blurred {
+		t.Fatal("a keypress in ephor should clear blurred state")
+	}
 	h.mustSee("v send back " + sel.Title())
 	h.keys("j")
 	h.mustSee("v dock this instead")

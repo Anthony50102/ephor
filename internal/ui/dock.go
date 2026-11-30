@@ -60,7 +60,7 @@ func (m *Model) toggleDock() tea.Cmd {
 		m.setErr(err)
 		return nil
 	}
-	m.docked, m.dockedTitle, m.dockedAt = s.Pane.PaneID, s.Title(), time.Time{}
+	m.docked, m.dockedTitle, m.dockedAt, m.blurred = s.Pane.PaneID, s.Title(), time.Time{}, true
 	if m.overlayMode() && m.focus == focusSessions {
 		m.focus = focusCenter
 		m.ensureCard()

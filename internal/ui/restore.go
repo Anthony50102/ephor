@@ -223,7 +223,7 @@ func (m *Model) restoreOne(s core.Session, how restoreMode) tea.Cmd {
 
 	switch how {
 	case restoreDock:
-		m.docked, m.dockedTitle, m.dockedAt = pane, s.Title(), m.opt.Now()
+		m.docked, m.dockedTitle, m.dockedAt, m.blurred = pane, s.Title(), m.opt.Now(), true
 		if m.overlayMode() && m.focus == focusSessions {
 			m.focus = focusCenter
 			m.ensureCard()
