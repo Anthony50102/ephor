@@ -209,7 +209,7 @@ func TestDiscoverWithSnapshotAndResume(t *testing.T) {
 	}
 
 	// First discovery on server A captures the live session in snapshot.json.
-	ss, err := DiscoverWithSnapshot(src, snapPath, now)
+	ss, err := DiscoverWithSnapshot(src, snapPath, now, nil)
 	if err != nil || len(ss) != 1 || ss[0].Offline {
 		t.Fatalf("live discover = %+v err=%v", ss, err)
 	}
@@ -219,7 +219,7 @@ func TestDiscoverWithSnapshotAndResume(t *testing.T) {
 	panesOut = "$1\x1f0\x1f@1\x1f0\x1fzsh\x1f%1\x1f900\x1fzsh\x1f" + dir + "\x1f1700009999\x1f1\x1f1\n"
 	psOut = "900 1 zsh\n"
 
-	ss, err = DiscoverWithSnapshot(src, snapPath, now.Add(time.Hour))
+	ss, err = DiscoverWithSnapshot(src, snapPath, now.Add(time.Hour), nil)
 	if err != nil || len(ss) != 1 {
 		t.Fatalf("post-reboot discover = %+v err=%v", ss, err)
 	}

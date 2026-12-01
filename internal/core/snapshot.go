@@ -157,9 +157,10 @@ func mergeSavedInfo(info *agents.Info, sv store.SavedSession) {
 }
 
 // DiscoverWithSnapshot discovers live sessions, syncs snapPath against the
-// current tmux server ID, and appends any recoverable offline sessions from
-// previous tmux servers.
-func DiscoverWithSnapshot(src Sources, snapPath string, now time.Time) ([]Session, error) {
+// current tmux server ID, and appends recoverable offline sessions: those from
+// previous tmux servers, plus sessions that vanished on this server and keep
+// reports true for (see Snapshot.Sync).
+func DiscoverWithSnapshot(src Sources, snapPath string, now time.Time, keep func(key string) bool) ([]Session, error) {
 	live, err := Discover(src)
 	if err != nil {
 		return nil, err
@@ -170,7 +171,7 @@ func DiscoverWithSnapshot(src Sources, snapPath string, now time.Time) ([]Sessio
 	serverID, _ := src.Tmux.ServerID()
 	savedLive := SavedFromSessions(live, now)
 	snap, err := store.UpdateSnapshot(snapPath, func(s *store.Snapshot) (bool, error) {
-		return s.Sync(serverID, savedLive, now), nil
+		return s.Sync(serverID, savedLive, now, keep), nil
 	})
 	if err != nil {
 		return live, nil

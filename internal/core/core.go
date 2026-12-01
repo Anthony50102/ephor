@@ -3,7 +3,6 @@
 package core
 
 import (
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -94,19 +93,21 @@ type Sources struct {
 	Copilot *agents.Copilot
 	Claude  *agents.Claude
 	Started func(pid int) (time.Time, error)
-	// SkipPane is Ephor's own pane, so its summarizer is not listed.
+	// SkipPane is a pane to leave out of discovery. Ephor's own summarizer is
+	// already skipped because procs.FindAgent ignores the ephor process tree,
+	// so this stays empty by default; running `ephor list` from inside an
+	// agent's pane must still list that agent.
 	SkipPane string
 }
 
 // DefaultSources reads the real tmux server, process table, and agent directories.
 func DefaultSources() Sources {
 	return Sources{
-		Tmux:     tmux.Client{Run: tmux.Exec},
-		Procs:    procs.Snapshot,
-		Copilot:  &agents.Copilot{Dir: agents.DefaultCopilotDir()},
-		Claude:   &agents.Claude{Dir: agents.DefaultClaudeDir()},
-		Started:  procs.StartTime,
-		SkipPane: os.Getenv("TMUX_PANE"),
+		Tmux:    tmux.Client{Run: tmux.Exec},
+		Procs:   procs.Snapshot,
+		Copilot: &agents.Copilot{Dir: agents.DefaultCopilotDir()},
+		Claude:  &agents.Claude{Dir: agents.DefaultClaudeDir()},
+		Started: procs.StartTime,
 	}
 }
 

@@ -133,7 +133,7 @@ Flags:
 
 func list(src core.Sources, st *store.State, snapPath string, jsonOut bool) error {
 	now := time.Now()
-	ss, err := core.DiscoverWithSnapshot(src, snapPath, now)
+	ss, err := core.DiscoverWithSnapshot(src, snapPath, now, st.Assigned)
 	if err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ func restoreCLI(src core.Sources, st *store.State, snapPath string, args []strin
 	if !*dryRun && serverID != "" {
 		savedLive := core.SavedFromSessions(live, now)
 		snap, err = store.UpdateSnapshot(snapPath, func(s *store.Snapshot) (bool, error) {
-			return s.Sync(serverID, savedLive, now), nil
+			return s.Sync(serverID, savedLive, now, st.Assigned), nil
 		})
 		if err != nil {
 			return err
@@ -348,7 +348,7 @@ func restoreCLI(src core.Sources, st *store.State, snapPath string, args []strin
 	_, _ = store.UpdateSnapshot(snapPath, func(s *store.Snapshot) (bool, error) {
 		ch := false
 		if newServerID != "" {
-			ch = s.Sync(newServerID, savedLive, now) || ch
+			ch = s.Sync(newServerID, savedLive, now, st.Assigned) || ch
 		}
 		if s.Dismiss(restoredKeys...) {
 			ch = true

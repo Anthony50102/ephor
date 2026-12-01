@@ -88,7 +88,7 @@ func TestSnapshotRebootAndSync(t *testing.T) {
 
 	// First sync on server A saves both sessions.
 	snap, err := UpdateSnapshot(path, func(s *Snapshot) (bool, error) {
-		return s.Sync("100:1700000000", []SavedSession{a, b}, t0), nil
+		return s.Sync("100:1700000000", []SavedSession{a, b}, t0, nil), nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -98,12 +98,12 @@ func TestSnapshotRebootAndSync(t *testing.T) {
 	}
 
 	// Steady-state sync on same server with unchanged metadata does not rewrite.
-	if snap.Sync("100:1700000000", []SavedSession{a, b}, t0.Add(3*time.Second)) {
+	if snap.Sync("100:1700000000", []SavedSession{a, b}, t0.Add(3*time.Second), nil) {
 		t.Fatal("unchanged live set should not mark snapshot dirty")
 	}
 
 	// Closing session b on the same server drops it from Live without making it recoverable.
-	if !snap.Sync("100:1700000000", []SavedSession{a}, t0.Add(time.Minute)) {
+	if !snap.Sync("100:1700000000", []SavedSession{a}, t0.Add(time.Minute), nil) {
 		t.Fatal("closing a window on the same server should update Live")
 	}
 	if len(snap.Live) != 1 || snap.Live[0].Key != a.Key || len(snap.Recoverable) != 0 {
@@ -112,7 +112,7 @@ func TestSnapshotRebootAndSync(t *testing.T) {
 
 	// Reboot to server B where user already opened session c before Ephor started:
 	// session a from dead server A moves to Recoverable instead of being clobbered.
-	if !snap.Sync("200:1700009999", []SavedSession{c}, t0.Add(time.Hour)) {
+	if !snap.Sync("200:1700009999", []SavedSession{c}, t0.Add(time.Hour), nil) {
 		t.Fatal("new tmux server ID must transition snapshot")
 	}
 	if len(snap.Recoverable) != 1 || snap.Recoverable[0].Key != a.Key {
@@ -123,7 +123,7 @@ func TestSnapshotRebootAndSync(t *testing.T) {
 	}
 
 	// Second reboot to server C with 0 live sessions preserves BOTH a (still recoverable) and c (was live on B).
-	if !snap.Sync("300:1700019999", nil, t0.Add(2*time.Hour)) {
+	if !snap.Sync("300:1700019999", nil, t0.Add(2*time.Hour), nil) {
 		t.Fatal("second reboot must merge Live into Recoverable")
 	}
 	if len(snap.Recoverable) != 2 {
@@ -140,7 +140,7 @@ func TestSnapshotRebootAndSync(t *testing.T) {
 	}
 
 	// Resuming session a on server C automatically removes it from Recoverable.
-	if !snap.Sync("300:1700019999", []SavedSession{a}, t0.Add(3*time.Hour)) {
+	if !snap.Sync("300:1700019999", []SavedSession{a}, t0.Add(3*time.Hour), nil) {
 		t.Fatal("resumed session should clear from Recoverable")
 	}
 	if len(snap.Recoverable) != 1 || snap.Recoverable[0].Key != c.Key {
@@ -157,5 +157,30 @@ func TestSnapshotRebootAndSync(t *testing.T) {
 	loaded, err := LoadSnapshot(path)
 	if err != nil || loaded.ServerID != "300:1700019999" || len(loaded.Live) != 1 {
 		t.Fatalf("round-trip snapshot = %+v err=%v", loaded, err)
+	}
+}
+
+func TestSnapshotKeepsKilledAssignedSessions(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	filed := SavedSession{Key: "copilot:filed", Kind: "copilot", ID: "filed", Title: "pt serving", SeenAt: t0}
+	loose := SavedSession{Key: "copilot:loose", Kind: "copilot", ID: "loose", Title: "scratch", SeenAt: t0}
+	keep := func(key string) bool { return key == filed.Key }
+
+	snap := &Snapshot{}
+	snap.Sync("100:1", []SavedSession{filed, loose}, t0, keep)
+
+	// Both windows are killed on the same tmux server. Only the session filed
+	// under a project stays recoverable; the unassigned one is forgotten.
+	if !snap.Sync("100:1", nil, t0.Add(time.Minute), keep) {
+		t.Fatal("killing sessions should change the snapshot")
+	}
+	if len(snap.Recoverable) != 1 || snap.Recoverable[0].Key != filed.Key || len(snap.Live) != 0 {
+		t.Fatalf("after kill: live=%+v recoverable=%+v", snap.Live, snap.Recoverable)
+	}
+
+	// Resuming it again on the same server takes it back out of Recoverable.
+	snap.Sync("100:1", []SavedSession{filed}, t0.Add(2*time.Minute), keep)
+	if len(snap.Recoverable) != 0 || len(snap.Live) != 1 {
+		t.Fatalf("after resume: live=%+v recoverable=%+v", snap.Live, snap.Recoverable)
 	}
 }

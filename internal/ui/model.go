@@ -265,8 +265,12 @@ func Run(src core.Sources, opt Options) (*tmux.Pane, error) {
 		nowFn = time.Now
 	}
 	snapPath := opt.SnapshotPath
+	var keep func(string) bool
+	if opt.StatePath != "" {
+		keep = store.AssignedIn(opt.StatePath)
+	}
 	opt.Discover = func() ([]core.Session, error) {
-		return core.DiscoverWithSnapshot(src, snapPath, nowFn())
+		return core.DiscoverWithSnapshot(src, snapPath, nowFn(), keep)
 	}
 	if tmux.InsideTmux() {
 		opt.Jump = func(p tmux.Pane) error {

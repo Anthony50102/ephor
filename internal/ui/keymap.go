@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // Keys follow LazyVim defaults and the Snacks explorer: H/L step like
@@ -89,34 +90,35 @@ type keyHint struct {
 	act       action
 }
 
-// prefixes are multi-key sequences. The hints double as the which-key menu.
+// prefixes are multi-key sequences. The hints double as the which-key menu,
+// so descriptions stay short like LazyVim's; ? has the full explanations.
 var prefixes = map[string][]keyHint{
 	"g": {{"g", "top of list", aTop}},
-	"]": {{"d", "next session that needs you", aNextNeeds}, {"p", "next project", aNextProject}},
-	"[": {{"d", "previous session that needs you", aPrevNeeds}, {"p", "previous project", aPrevProject}},
+	"]": {{"d", "next needs you", aNextNeeds}, {"p", "next project", aNextProject}},
+	"[": {{"d", "prev needs you", aPrevNeeds}, {"p", "prev project", aPrevProject}},
 	" ": {
-		{"space", "find a session", aFind},
+		{"space", "find session", aFind},
 		{"o", "start Copilot here", aLaunch},
-		{"i", "type to the session", aReply},
-		{"v", "dock the session beside this panel (again sends it back)", aDock},
-		{"V", "undock the docked session from anywhere", aUndock},
-		{"x", "hold / resume (park finished work for later)", aHold},
-		{"X", "hold with a note (blocker or waiting reason)", aHoldNote},
-		{"p", "park this session in the background agents session", aPark},
-		{"P", "park all agent windows in the background agents session", aParkAll},
-		{"R", "restore offline sessions from the previous tmux server", aRestore},
+		{"i", "type to session", aReply},
+		{"v", "dock / send back", aDock},
+		{"V", "undock", aUndock},
+		{"x", "hold / resume", aHold},
+		{"X", "hold with note", aHoldNote},
+		{"p", "park session", aPark},
+		{"P", "park all agents", aParkAll},
+		{"R", "restore offline", aRestore},
 		{"n", "new project", aNewProject},
 		{"t", "new thread", aNewThread},
-		{"e", "toggle projects panel (or overlay drawer)", aToggleSide},
-		{"l", "toggle sessions panel (or overlay drawer)", aToggleRight},
-		{"z", "zen: full-width brief with overlay drawers", aZen},
-		{"#", "toggle relative line numbers", aToggleRelNum},
+		{"e", "projects panel", aToggleSide},
+		{"l", "sessions panel", aToggleRight},
+		{"z", "zen layout", aZen},
+		{"#", "relative numbers", aToggleRelNum},
 		{"r", "rename", aRename},
 		{"d", "delete", aDelete},
-		{"m", "move session to a project", aMove},
+		{"m", "move to project", aMove},
 		{"a", "accept suggestion", aAccept},
-		{"s", "rewrite project summary", aSummarize},
-		{"c", "check cloud resources with Azure and kubectl", aCheckCloud},
+		{"s", "rewrite summary", aSummarize},
+		{"c", "check cloud", aCheckCloud},
 		{"u", "refresh", aRefresh},
 		{"?", "all keys", aHelp},
 		{"q", "quit", aQuit},
@@ -512,8 +514,20 @@ func (m Model) runCommand(line string) (tea.Model, tea.Cmd) {
 // whichKey renders the menu for a pending prefix, laid out in columns.
 func (m Model) whichKey(w int) []string {
 	hints := prefixes[m.pending]
-	const colW = 38
-	cols := max(1, (w-2)/colW)
+	cells := make([]string, len(hints))
+	colW := 0
+	for i, h := range hints {
+		cells[i] = sKey.Render(hintKey(h.key)) + sSubtle.Render(" ➜ ") + sText.Render(h.desc)
+		colW = max(colW, lipgloss.Width(cells[i]))
+	}
+	// Columns fit the widest entry plus a gutter, so nothing is clipped unless
+	// the terminal is narrower than a single entry.
+	colW += 3
+	avail := w - 2
+	if colW > avail {
+		colW = avail
+	}
+	cols := max(1, avail/colW)
 	rowsN := (len(hints) + cols - 1) / cols
 	lines := []string{rule(w), " " + sKicker.Render(prefixLabel(m.pending)) + sSubtle.Render("   esc cancels")}
 	for r := 0; r < rowsN; r++ {
@@ -524,8 +538,7 @@ func (m Model) whichKey(w int) []string {
 			if i >= len(hints) {
 				break
 			}
-			cell := sKey.Render(hints[i].key) + sSubtle.Render(" ➜ ") + sText.Render(hints[i].desc)
-			b.WriteString(pad(cell, colW))
+			b.WriteString(pad(cells[i], colW))
 		}
 		lines = append(lines, b.String())
 	}

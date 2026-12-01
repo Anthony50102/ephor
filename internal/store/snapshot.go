@@ -140,7 +140,11 @@ func UpdateSnapshot(path string, fn func(*Snapshot) (bool, error)) (*Snapshot, e
 // Sync reconciles the snapshot with the live resumable sessions on serverID.
 // When serverID changes (tmux restarted or machine rebooted), the previous
 // server's Live entries move into Recoverable instead of being overwritten.
-func (s *Snapshot) Sync(serverID string, live []SavedSession, now time.Time) bool {
+// On the same server, a session that disappears (its window was killed or the
+// agent exited) moves into Recoverable when keep reports true for its key, so
+// sessions filed under a project stay visible as offline. A nil keep drops
+// vanished sessions.
+func (s *Snapshot) Sync(serverID string, live []SavedSession, now time.Time, keep func(key string) bool) bool {
 	if serverID == "" {
 		return false
 	}
@@ -161,6 +165,19 @@ func (s *Snapshot) Sync(serverID string, live []SavedSession, now time.Time) boo
 
 	changed := s.ServerID != serverID
 	s.ServerID = serverID
+
+	if keep != nil {
+		var vanished []SavedSession
+		for _, it := range s.Live {
+			if !liveKeys[it.Key] && keep(it.Key) {
+				vanished = append(vanished, it)
+			}
+		}
+		if len(vanished) > 0 {
+			s.Recoverable = mergeSaved(s.Recoverable, vanished, liveKeys)
+			changed = true
+		}
+	}
 
 	filtered := filterOutSaved(s.Recoverable, liveKeys)
 	if len(filtered) != len(s.Recoverable) {

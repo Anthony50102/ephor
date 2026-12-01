@@ -309,7 +309,13 @@ func TestVimKeys(t *testing.T) {
 	h := newHarness(t, ss, true)
 
 	h.keys("space")
-	h.mustSee("<leader>", "find a session", "new project")
+	h.mustSee("<leader>", "find session", "new project", "accept suggestion", "relative numbers")
+	h.keys("esc")
+	// Narrow (docked) widths still show every label whole.
+	h.send(tea.WindowSizeMsg{Width: 84, Height: 50})
+	h.keys("space")
+	h.mustSee("start Copilot here", "move to project", "accept suggestion", "relative numbers")
+	h.send(tea.WindowSizeMsg{Width: 160, Height: 50})
 	h.keys("n")
 	if h.m.mode != modeInput || h.m.inputKind != inNewProject {
 		t.Fatal("<leader>n should start a new project")

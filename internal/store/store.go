@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -261,4 +262,30 @@ func Stamp(path string) string {
 		return ""
 	}
 	return fmt.Sprintf("%d:%d", fi.ModTime().UnixNano(), fi.Size())
+}
+
+// Assigned reports whether key is filed under a project that still exists.
+func (s *State) Assigned(key string) bool {
+	a, ok := s.Assign[key]
+	return ok && s.Project(a.Project) != nil
+}
+
+// AssignedIn returns a Snapshot.Sync keep function backed by the state file at
+// path. It rereads the file only when it changes.
+func AssignedIn(path string) func(key string) bool {
+	var mu sync.Mutex
+	var stamp string
+	var st *State
+	return func(key string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if cur := Stamp(path); st == nil || cur != stamp {
+			loaded, err := Load(path)
+			if err != nil {
+				return false
+			}
+			st, stamp = loaded, cur
+		}
+		return st.Assigned(key)
+	}
 }
