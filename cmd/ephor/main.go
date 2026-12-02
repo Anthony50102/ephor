@@ -161,6 +161,7 @@ func list(src core.Sources, st *store.State, snapPath string, jsonOut bool) erro
 			Tmux       string    `json:"tmux"`
 			State      string    `json:"state"`
 			Offline    bool      `json:"offline,omitempty"`
+			Unread     bool      `json:"unread,omitempty"`
 			Scheduled  string    `json:"scheduled,omitempty"`
 			HoldReason string    `json:"holdReason,omitempty"`
 			Reason     string    `json:"reason,omitempty"`
@@ -176,7 +177,7 @@ func list(src core.Sources, st *store.State, snapPath string, jsonOut bool) erro
 			if s.Offline {
 				target = ""
 			}
-			rows = append(rows, row{s.Key, s.Kind, s.Title(), target, s.State(now).String(), s.Offline,
+			rows = append(rows, row{s.Key, s.Kind, s.Title(), target, s.State(now).String(), s.Offline, !st.UnreadSince.IsZero() && core.Unread(s, st.SeenAt(s.Key), now),
 				s.Info.Scheduled, s.HoldReason, s.Info.Reason, s.Info.Ask, p, t, s.Info.UpdatedAt})
 		}
 		enc := json.NewEncoder(os.Stdout)

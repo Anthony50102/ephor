@@ -250,6 +250,17 @@ func New(opt Options) Model {
 	m.prices = cloud.LoadPrices(opt.PricePath)
 	m.kube = map[string]cloud.Kube{}
 	m.kubeBusy = map[string]bool{}
+	if m.st != nil && m.st.UnreadSince.IsZero() {
+		// First run with unread tracking: everything that already finished
+		// counts as read.
+		at := opt.Now()
+		m.change(func(st *store.State) error {
+			if st.UnreadSince.IsZero() {
+				st.UnreadSince = at
+			}
+			return nil
+		})
+	}
 	m.rebuildSide()
 	return m
 }
@@ -565,25 +576,6 @@ func (m *Model) syncSelectionTo(key string) {
 	m.syncSelection()
 }
 
-func (m Model) newCount(p store.Project) int {
-	if p.ID == m.viewedPID {
-		return 0
-	}
-	var active []core.Session
-	for _, s := range m.sessionsIn(sideItem{kind: sideProject, pid: p.ID}) {
-		if !s.Held && !s.Offline {
-			active = append(active, s)
-		}
-	}
-	n := 0
-	for _, it := range core.RecentResults(active, 20) {
-		if it.At.After(p.LastViewed) {
-			n++
-		}
-	}
-	return n
-}
-
 // ---- update ----
 
 // Update handles messages.
@@ -614,6 +606,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		core.ApplyHolds(m.sessions, m.st.Holds)
 		m.syncSelection()
 		m.dockGone()
+		m.autoSeen()
 		if m.wantKey != "" {
 			for _, s := range m.visible() {
 				if s.Key == m.wantKey {
@@ -739,26 +732,33 @@ func (m *Model) stepProject(dir int) {
 // switching scope to wherever that session lives. dir is 1 or -1.
 func (m *Model) stepNeedsYou(dir int) {
 	now := m.opt.Now()
-	var waiting []core.Session
+	m.stepTo(dir, func(s core.Session) bool { return s.State(now) == agents.NeedsYou }, "Nothing needs you right now.")
+}
+
+// stepTo selects the next session (dir 1 or -1) that match accepts, switching
+// scope to wherever that session lives.
+func (m *Model) stepTo(dir int, match func(core.Session) bool, none string) {
+	now := m.opt.Now()
+	var hits []core.Session
 	for _, s := range m.sessions {
-		if s.State(now) == agents.NeedsYou {
-			waiting = append(waiting, s)
+		if match(s) {
+			hits = append(hits, s)
 		}
 	}
-	if len(waiting) == 0 {
-		m.setStatus("Nothing needs you right now.")
+	if len(hits) == 0 {
+		m.setStatus(none)
 		return
 	}
-	core.SortSessions(waiting, now)
-	next := waiting[0]
+	core.SortSessions(hits, now)
+	next := hits[0]
 	if dir < 0 {
-		next = waiting[len(waiting)-1]
+		next = hits[len(hits)-1]
 	}
-	for i, s := range waiting {
+	for i, s := range hits {
 		// Only step past the selection once the user is in the session list;
 		// the first press from elsewhere goes to the most urgent session.
 		if m.focus == focusSessions && s.Key == m.selKey {
-			next = waiting[(i+dir+len(waiting))%len(waiting)]
+			next = hits[(i+dir+len(hits))%len(hits)]
 			break
 		}
 	}
@@ -788,6 +788,7 @@ func (m Model) jump() (tea.Model, tea.Cmd) {
 		return m, m.restoreOne(s, restoreJump)
 	}
 	if m.opt.Jump == nil {
+		m.markSeen(s)
 		p := s.Pane
 		m.JumpTarget = &p
 		return m, tea.Quit
@@ -795,6 +796,7 @@ func (m Model) jump() (tea.Model, tea.Cmd) {
 	if err := m.opt.Jump(s.Pane); err != nil {
 		m.setErr(err)
 	} else {
+		m.markSeen(s)
 		m.setStatus("Jumped to " + s.Pane.Target())
 	}
 	return m, nil

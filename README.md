@@ -100,6 +100,14 @@ while `h` / `space e` slides the projects drawer over the left edge and `l` /
 outside closes the drawer). On wide screens outside zen mode, `space e` and
 `space l` toggle the pinned side panels.
 
+A session is **unread** (a magenta `●` and a bold title) when it finished a
+turn you have not looked at yet. Docking it, jumping to it, typing to it, or
+having its pane on screen in an attached tmux session marks it read. `]u` /
+`[u` step through unread sessions, and `U` (or `:read`, `:read all`) marks the
+selected session, thread, or project read without opening it. The sidebar
+shows unread counts per project and thread. Read state is kept in
+`state.json`; work that finished before unread tracking began starts as read.
+
 Ephor dims itself when keyboard focus leaves its pane (it uses terminal focus
 events, so tmux needs `set -g focus-events on`). While an agent is docked and
 focused, the header shows `→ IN AGENT: <name>` and the footer shows how to get

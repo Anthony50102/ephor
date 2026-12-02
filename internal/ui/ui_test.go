@@ -227,7 +227,6 @@ func TestNewSinceLastVisit(t *testing.T) {
 	s.Info.Results = []agents.Result{{At: now.Add(-time.Minute), Text: "Shipped the fix."}, {At: now.Add(-48 * time.Hour), Text: "Old result."}}
 	h := newHarness(t, []core.Session{s}, true)
 	pid := h.seedProject("Alpha", "a", now.Add(-time.Hour)).ID
-	h.mustSee("1 new") // sidebar badge before opening
 
 	h.keys("L")
 	h.mustSee("Since you last looked", "new Shipped the fix.")
@@ -1618,4 +1617,72 @@ func TestOverlayDrawerZenMode(t *testing.T) {
 	if h.m.zen || !h.m.layout().wide {
 		t.Fatalf(":zen should exit zen overlay mode back to 3-column split: zen=%v lay=%+v", h.m.zen, h.m.layout())
 	}
+}
+
+func TestUnreadSessions(t *testing.T) {
+	a := session("a", "alpha", agents.Ready, time.Minute, 1)
+	b := session("b", "beta", agents.Ready, 2*time.Hour, 2)
+	c := session("c", "gamma", agents.Working, time.Minute, 3)
+	h := newHarness(t, []core.Session{a, b, c}, true)
+	if !h.m.st.UnreadSince.Equal(now) {
+		t.Fatalf("first run should set the unread baseline to now, got %v", h.m.st.UnreadSince)
+	}
+	// Pretend tracking began an hour ago: alpha finished after that, beta before.
+	if _, err := store.Update(h.path, func(st *store.State) error { st.UnreadSince = now.Add(-time.Hour); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	h.seedProject("Nabu", "a", now)
+	h.m.change(func(st *store.State) error {
+		st.AssignSession("b", st.Projects[0].ID, "", "beta", now)
+		return nil
+	})
+	if !h.m.isUnread(a) || h.m.isUnread(b) || h.m.isUnread(c) {
+		t.Fatalf("unread: a=%v b=%v c=%v, want only alpha", h.m.isUnread(a), h.m.isUnread(b), h.m.isUnread(c))
+	}
+	h.mustSee("1 unread", "]u jumps")
+
+	// ]u selects the unread session without marking it read.
+	h.keys("]", "u")
+	if h.m.selKey != "a" || h.m.focus != focusSessions || !h.m.isUnread(a) {
+		t.Fatalf("]u: sel=%q focus=%d unread=%v", h.m.selKey, h.m.focus, h.m.isUnread(a))
+	}
+
+	// U marks it read and persists that.
+	h.keys("U")
+	h.mustSee("Marked alpha read.")
+	if h.m.isUnread(a) {
+		t.Fatal("U should mark alpha read")
+	}
+	if st, _ := store.Load(h.path); !st.Seen["a"].Equal(now) {
+		t.Fatalf("seen time not saved: %+v", st.Seen)
+	}
+
+	// A new finished turn makes it unread again; having its pane on screen in
+	// an attached tmux session reads it on the next refresh.
+	a2 := a
+	a2.Info.UpdatedAt = now.Add(time.Second)
+	h.send(sessionsMsg{ss: []core.Session{a2, b, c}})
+	if !h.m.isUnread(a2) {
+		t.Fatal("a turn finished after the last look should be unread")
+	}
+	a2.Pane.SessionAttached, a2.Pane.WindowLive, a2.Pane.PaneActive = true, true, true
+	h.send(sessionsMsg{ss: []core.Session{a2, b, c}})
+	if h.m.isUnread(a2) {
+		t.Fatal("an on-screen pane should be marked read")
+	}
+
+	// Docking reads a session too.
+	b2 := b
+	b2.Info.UpdatedAt = now.Add(2 * time.Second)
+	h.send(sessionsMsg{ss: []core.Session{a2, b2, c}})
+	h.m.opt.Dock = func(string) error { return nil }
+	h.m.opt.Undock = func(string) error { return nil }
+	h.m.focus = focusSessions
+	h.m.syncSelectionTo("b")
+	h.keys("v")
+	if h.m.isUnread(b2) {
+		t.Fatal("docking should mark the session read")
+	}
+	h.keys("]", "u")
+	h.mustSee("Nothing unread.")
 }

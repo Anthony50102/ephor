@@ -386,6 +386,9 @@ func (m Model) viewHeader(w int) string {
 	} else {
 		parts = append(parts, sSubtle.Render("✓ 0 follow up"))
 	}
+	if n := m.unreadIn(sideItem{kind: sideOverview}); n > 0 {
+		parts = append(parts, sMagenta.Render("●")+sMuted.Render(fmt.Sprintf(" %d unread", n)))
+	}
 	if r.OnHold > 0 {
 		parts = append(parts, sMuted.Render("‖")+sSubtle.Render(fmt.Sprintf(" %d on hold", r.OnHold)))
 	}
@@ -689,8 +692,8 @@ func (m Model) buildSide(w, h int) ([]string, []int) {
 			right := ""
 			if r.NeedsYou > 0 {
 				right = sBadge.Render(fmt.Sprintf(" %d ", r.NeedsYou))
-			} else if n := m.newCount(*p); n > 0 {
-				right = sMagenta.Render(fmt.Sprintf("%d new", n))
+			} else if n := m.unreadIn(it); n > 0 {
+				right = sMagenta.Render(fmt.Sprintf("%d unread", n))
 			} else if r.Total > 0 {
 				right = sSubtle.Render(fmt.Sprint(r.Total))
 			}
@@ -706,6 +709,8 @@ func (m Model) buildSide(w, h int) ([]string, []int) {
 			right := ""
 			if r.NeedsYou > 0 {
 				right = sBadge.Render(fmt.Sprintf(" %d ", r.NeedsYou))
+			} else if n := m.unreadIn(it); n > 0 {
+				right = sMagenta.Render(fmt.Sprintf("● %d", n))
 			} else if r.Total > 0 {
 				right = sSubtle.Render(fmt.Sprint(r.Total))
 			}
@@ -813,8 +818,8 @@ func (m Model) viewOverview(w int) page {
 		keepReady = 8
 		readyW = proseWidth(in - 2)
 	}
-	var moving, ready, offline []string
-	offlineActive, offlineHeld := 0, 0
+	var moving, ready, readOld, offline []string
+	offlineActive, offlineHeld, unreadN := 0, 0, 0
 	for _, s := range sorted {
 		name := m.where(s) + sBold.Render(s.Title())
 		age := sSubtle.Render(core.Ago(s.Info.UpdatedAt, now))
@@ -829,13 +834,23 @@ func (m Model) viewOverview(w int) page {
 				moving = append(moving, clamp(indent(wrap(sMuted.Render(d), movingW), 2), keep, in)...)
 			}
 		case agents.Ready:
-			ready = append(ready, spread(name, age, in))
+			// Unread sessions lead the card with a marker; ones you have
+			// already seen follow in a quieter style.
+			unread := m.isUnread(s)
+			rows := &readOld
+			line := spread(m.where(s)+sText.Render(s.Title()), age, in)
+			if unread {
+				unreadN++
+				rows = &ready
+				line = spread(name, sMagenta.Render("●")+" "+age, in)
+			}
+			*rows = append(*rows, line)
 			if len(s.Info.Results) > 0 {
 				text := cleanProse(agents.FirstSentence(s.Info.Results[0].Text, 240))
 				if keepReady > 1 {
 					text = cleanProse(s.Info.Results[0].Text)
 				}
-				ready = append(ready, clamp(indent(wrap(sMuted.Render(text), readyW), 2), keepReady, in)...)
+				*rows = append(*rows, clamp(indent(wrap(sMuted.Render(text), readyW), 2), keepReady, in)...)
 			}
 		case agents.Offline:
 			left := m.where(s) + sText.Render(s.Title())
@@ -862,8 +877,12 @@ func (m Model) viewOverview(w int) page {
 		pg.add("")
 		pg.addCard(cardRef{id: "ov:moving"}, cardOn(cGreen, m.cardBg("ov:moving"), m.cardSel("ov:moving"), w, append([]string{spread(sGreen.Bold(true).Render("HAPPENING NOW"), cue, in)}, moving...)))
 	}
+	ready = append(ready, readOld...)
 	if ready != nil {
 		right := sSubtle.Render("active · x holds")
+		if unreadN > 0 {
+			right = sMagenta.Render(fmt.Sprintf("● %d unread", unreadN)) + sSubtle.Render(" · ]u jumps · U reads")
+		}
 		if m.open("ov:ready") {
 			right = sSubtle.Render("▾ esc collapses")
 		} else if m.cardSel("ov:ready") {
@@ -1594,11 +1613,16 @@ func (m Model) buildSessionRows(w, maxRows int) ([]string, int, []int) {
 		st := s.State(now)
 		age := core.Ago(s.Info.UpdatedAt, now)
 		titleStyle := sText
-		if i == m.sessIdx {
+		right := sSubtle.Render(age)
+		if m.isUnread(s) {
+			// Unread: bold title and an accent dot by the age, like a mail list.
+			titleStyle = sBold
+			right = sMagenta.Render("●") + " " + right
+		} else if i == m.sessIdx {
 			titleStyle = sBold
 		}
 		// Put the status dot beside the title so status and name scan in one fixation.
-		one := spread(dot(st)+" "+titleStyle.Render(trunc(s.Title(), inner-4-len(age))), sSubtle.Render(age), inner)
+		one := spread(dot(st)+" "+titleStyle.Render(trunc(s.Title(), inner-4-lipgloss.Width(right))), right, inner)
 		stWord := stateWord(st)
 		if st == agents.Working && s.Info.Scheduled != "" {
 			stWord += sSubtle.Render(" · " + s.Info.Scheduled)
@@ -1827,11 +1851,11 @@ func (m Model) viewHelp(w int) []string {
 		title string
 		keys  [][2]string
 	}{
-		{"MOVE", [][2]string{{"j / k", "down / up (supports counts, e.g. 10j, 5k)"}, {"gg / G", "top / bottom, or {count}G to jump to item N"}, {"h / l", "move between panels, or open/close side drawers in zen/narrow layout"}, {"ctrl-h/j/k/l", "panels/drawers, then the tmux pane past the edge (ctrl-l jumps to a docked agent)"}, {"j / k (middle)", "step through cards; enter opens or expands, esc collapses"}, {"space e / l / z", "toggle projects / sessions panel (or overlay drawer) / zen overlay mode"}, {"space #", "toggle dim relative line numbers in the focused panel"}, {"H / L", "previous / next project"}, {"]d / [d", "next / previous session that needs you"}, {"ctrl-d / ctrl-u", "scroll the middle pane (ctrl-e / ctrl-y a line, supports count)"}}},
-		{"ACT", [][2]string{{"enter", "jump to the session's tmux window (or resume an offline session)"}, {"i", "type to the session without leaving"}, {"v / V", "dock the session beside Ephor (or resume & dock offline) / undock from anywhere"}, {"R", "restore offline sessions from the previous tmux server (skips on hold)"}, {"x / X", "hold or resume finished work / hold with a reason note (auto-wakes on activity)"}, {"p / P", "park this session / all agent windows in the background agents session"}, {"o", "start Copilot in this project or thread (opens in agents)"}, {"y", "copy how to reach the highlighted machine or cluster"}, {"s", "open a shell on it in a new tmux window"}, {"m", "move the session to a project"}, {"a", "accept the suggested project"}, {"/", "filter sessions; esc clears"}, {"space space", "find any session"}, {"u", "refresh now (also every 3s)"}}},
+		{"MOVE", [][2]string{{"j / k", "down / up (supports counts, e.g. 10j, 5k)"}, {"gg / G", "top / bottom, or {count}G to jump to item N"}, {"h / l", "move between panels, or open/close side drawers in zen/narrow layout"}, {"ctrl-h/j/k/l", "panels/drawers, then the tmux pane past the edge (ctrl-l jumps to a docked agent)"}, {"j / k (middle)", "step through cards; enter opens or expands, esc collapses"}, {"space e / l / z", "toggle projects / sessions panel (or overlay drawer) / zen overlay mode"}, {"space #", "toggle dim relative line numbers in the focused panel"}, {"H / L", "previous / next project"}, {"]d / [d", "next / previous session that needs you"}, {"]u / [u", "next / previous unread session"}, {"ctrl-d / ctrl-u", "scroll the middle pane (ctrl-e / ctrl-y a line, supports count)"}}},
+		{"ACT", [][2]string{{"enter", "jump to the session's tmux window (or resume an offline session)"}, {"i", "type to the session without leaving"}, {"v / V", "dock the session beside Ephor (or resume & dock offline) / undock from anywhere"}, {"R", "restore offline sessions from the previous tmux server (skips on hold)"}, {"U", "mark the session, thread, or project read without opening it"}, {"x / X", "hold or resume finished work / hold with a reason note (auto-wakes on activity)"}, {"p / P", "park this session / all agent windows in the background agents session"}, {"o", "start Copilot in this project or thread (opens in agents)"}, {"y", "copy how to reach the highlighted machine or cluster"}, {"s", "open a shell on it in a new tmux window"}, {"m", "move the session to a project"}, {"a", "accept the suggested project"}, {"/", "filter sessions; esc clears"}, {"space space", "find any session"}, {"u", "refresh now (also every 3s)"}}},
 		{"PROJECTS", [][2]string{{"n", "new project"}, {"t", "new thread in this project"}, {"e", "describe what the project is for"}, {"r", "rename project or thread"}, {"d", "delete project or thread (or dismiss an offline session)"}}},
-		{"COMMANDS", [][2]string{{"space", "menu of actions (which-key)"}, {":q", "quit (also q)"}, {":new name", "new project"}, {":zen", "toggle zen overlay drawer layout (automatic on narrow screens)"}, {":restore [all]", "restore active (or all, including held) offline sessions"}, {":reopen [name]", "bring back closed assigned sessions as offline so you can resume them"}, {":dismiss [all]", "dismiss one or all offline sessions in this scope"}, {":hold [note]", "put the selected session, thread, or project on hold"}, {":resume", "clear hold on the selected session, thread, or project"}, {":rnu / :nornu", "toggle or hide relative line numbers (also :set rnu / :set rnu!)"}, {":undock", "send the docked session back to its window"}, {":park / :park-all", "move one / all agent windows to the agents tmux session"}, {":help", "this screen"}}},
-		{"COLORS", [][2]string{{sAmber.Render("●"), "needs you: a question or approval is waiting"}, {sGreen.Render("●"), "working"}, {sCyan.Render("✓"), "follow up: active work that finished a turn and needs you"}, {sMuted.Render("‖"), "on hold: parked for later or blocked (auto-wakes when it runs again)"}, {sSubtle.Render("○"), "quiet: nothing new in a week"}, {sSubtle.Render("◌"), "offline: saved from the previous tmux session; enter/v/R restores"}, {sNewTag.Render("new"), "finished since you last opened the project"}}},
+		{"COMMANDS", [][2]string{{"space", "menu of actions (which-key)"}, {":q", "quit (also q)"}, {":new name", "new project"}, {":zen", "toggle zen overlay drawer layout (automatic on narrow screens)"}, {":read [all]", "mark the selection (or everything) read"}, {":restore [all]", "restore active (or all, including held) offline sessions"}, {":reopen [name]", "bring back closed assigned sessions as offline so you can resume them"}, {":dismiss [all]", "dismiss one or all offline sessions in this scope"}, {":hold [note]", "put the selected session, thread, or project on hold"}, {":resume", "clear hold on the selected session, thread, or project"}, {":rnu / :nornu", "toggle or hide relative line numbers (also :set rnu / :set rnu!)"}, {":undock", "send the docked session back to its window"}, {":park / :park-all", "move one / all agent windows to the agents tmux session"}, {":help", "this screen"}}},
+		{"COLORS", [][2]string{{sAmber.Render("●"), "needs you: a question or approval is waiting"}, {sGreen.Render("●"), "working"}, {sCyan.Render("✓"), "follow up: active work that finished a turn and needs you"}, {sMuted.Render("‖"), "on hold: parked for later or blocked (auto-wakes when it runs again)"}, {sSubtle.Render("○"), "quiet: nothing new in a week"}, {sSubtle.Render("◌"), "offline: saved from the previous tmux session; enter/v/R restores"}, {sMagenta.Render("●") + " unread", "finished a turn you have not looked at (dock, enter, i, or the pane on screen reads it)"}, {sNewTag.Render("new"), "finished since you last opened the project"}}},
 	}
 	lines := []string{"", sKicker.Render("HELP"), sTitle.Render("Keys"), ""}
 	const kw = 18

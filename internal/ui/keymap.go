@@ -63,6 +63,9 @@ const (
 	aHoldNote
 	aToggleRelNum
 	aRestore
+	aNextUnread
+	aPrevUnread
+	aMarkRead
 	aNavLeft
 	aNavRight
 	aNavDown
@@ -81,7 +84,7 @@ var normalKeys = map[string]action{
 	"enter": aEnter, "m": aMove, "a": aAccept,
 	"n": aNewProject, "t": aNewThread, "e": aDescribe, "r": aRename, "d": aDelete,
 	"o": aLaunch, "i": aReply, "y": aCopy, "s": aConnect, "v": aDock, "V": aUndock,
-	"p": aPark, "P": aParkAll, "x": aHold, "X": aHoldNote, "R": aRestore,
+	"p": aPark, "P": aParkAll, "x": aHold, "X": aHoldNote, "R": aRestore, "U": aMarkRead,
 	"/": aFilter, "esc": aEsc, "u": aRefresh, ":": aCommand,
 }
 
@@ -94,8 +97,8 @@ type keyHint struct {
 // so descriptions stay short like LazyVim's; ? has the full explanations.
 var prefixes = map[string][]keyHint{
 	"g": {{"g", "top of list", aTop}},
-	"]": {{"d", "next needs you", aNextNeeds}, {"p", "next project", aNextProject}},
-	"[": {{"d", "prev needs you", aPrevNeeds}, {"p", "prev project", aPrevProject}},
+	"]": {{"d", "next needs you", aNextNeeds}, {"u", "next unread", aNextUnread}, {"p", "next project", aNextProject}},
+	"[": {{"d", "prev needs you", aPrevNeeds}, {"u", "prev unread", aPrevUnread}, {"p", "prev project", aPrevProject}},
 	" ": {
 		{"space", "find session", aFind},
 		{"o", "start Copilot here", aLaunch},
@@ -104,6 +107,7 @@ var prefixes = map[string][]keyHint{
 		{"V", "undock", aUndock},
 		{"x", "hold / resume", aHold},
 		{"X", "hold with note", aHoldNote},
+		{"U", "mark read", aMarkRead},
 		{"p", "park session", aPark},
 		{"P", "park all agents", aParkAll},
 		{"R", "restore offline", aRestore},
@@ -304,6 +308,16 @@ func (m Model) do(a action) (tea.Model, tea.Cmd) {
 		for range n {
 			m.stepNeedsYou(-1)
 		}
+	case aNextUnread:
+		for range n {
+			m.stepUnread(1)
+		}
+	case aPrevUnread:
+		for range n {
+			m.stepUnread(-1)
+		}
+	case aMarkRead:
+		m.markReadAction()
 	case aEnter:
 		switch m.focus {
 		case focusSide:
@@ -456,6 +470,12 @@ func (m Model) runCommand(line string) (tea.Model, tea.Cmd) {
 		m.undockAny()
 	case "zen":
 		m.toggleZen()
+	case "read":
+		if arg == "all" {
+			m.markAllRead()
+		} else {
+			m.markReadAction()
+		}
 	case "park":
 		if arg == "all" {
 			return m, m.parkAll()

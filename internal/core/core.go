@@ -86,6 +86,17 @@ func ApplyHolds(ss []Session, holds map[string]store.Hold) {
 	}
 }
 
+// Unread reports whether the session finished a turn after seenAt, the last
+// time you looked at it. Only live sessions waiting for your follow-up count:
+// needs-you sessions already demand attention, and held, quiet, offline, or
+// running sessions have nothing new to read yet.
+func Unread(s Session, seenAt, now time.Time) bool {
+	if s.Offline || s.State(now) != agents.Ready {
+		return false
+	}
+	return s.Info.UpdatedAt.After(seenAt)
+}
+
 // Sources are the inputs Discover needs. Tests replace them.
 type Sources struct {
 	Tmux    tmux.Client

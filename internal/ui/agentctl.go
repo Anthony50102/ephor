@@ -196,6 +196,7 @@ func (m *Model) startReply() tea.Cmd {
 		m.setStatus(s.Title() + " is offline. Press v to dock and resume it, or enter to open it.")
 		return nil
 	}
+	m.markSeen(s)
 	m.replyPane, m.replyTitle, m.screen, m.screenErr = s.Pane.PaneID, s.Title(), "", nil
 	m.screenGen++
 	m.status = ""

@@ -17,7 +17,7 @@ const sep = "\x1f"
 var paneFormat = strings.Join([]string{
 	"#{session_id}", "#{session_name}", "#{window_id}", "#{window_index}", "#{window_name}",
 	"#{pane_id}", "#{pane_pid}", "#{pane_current_command}", "#{pane_current_path}",
-	"#{window_activity}", "#{window_active}", "#{pane_active}",
+	"#{window_activity}", "#{window_active}", "#{pane_active}", "#{session_attached}",
 }, sep)
 
 // Pane is one tmux pane and the window that contains it.
@@ -34,6 +34,15 @@ type Pane struct {
 	Activity    time.Time
 	WindowLive  bool
 	PaneActive  bool
+	// SessionAttached is true when a tmux client is showing the pane's
+	// session, so an active pane in its active window is on someone's screen.
+	SessionAttached bool
+}
+
+// OnScreen reports whether the pane is the active pane of the active window
+// in a session a client is attached to.
+func (p Pane) OnScreen() bool {
+	return p.SessionAttached && p.WindowLive && p.PaneActive
 }
 
 // Target is the human-readable location, for example "0:3 bf".
@@ -89,7 +98,7 @@ func ParsePanes(out string) []Pane {
 	var panes []Pane
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 12 {
+		if len(f) < 12 {
 			continue
 		}
 		idx, _ := strconv.Atoi(f[3])
@@ -100,6 +109,10 @@ func ParsePanes(out string) []Pane {
 			WindowName: f[4], PaneID: f[5], PanePID: pid, Command: f[7], Path: f[8],
 			Activity: time.Unix(act, 0), WindowLive: f[10] == "1", PaneActive: f[11] == "1",
 		})
+		if len(f) > 12 {
+			n, _ := strconv.Atoi(f[12])
+			panes[len(panes)-1].SessionAttached = n > 0
+		}
 	}
 	return panes
 }

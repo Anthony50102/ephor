@@ -55,6 +55,33 @@ type State struct {
 	Assign            map[string]Assignment `json:"assignments"`
 	Holds             map[string]Hold       `json:"holds,omitempty"`
 	NoRelativeNumbers bool                  `json:"noRelativeNumbers,omitempty"`
+
+	// Seen records when you last looked at each session. A session with no
+	// entry counts as seen at UnreadSince, so work that finished before unread
+	// tracking began does not all show up as unread at once.
+	Seen        map[string]time.Time `json:"seen,omitempty"`
+	UnreadSince time.Time            `json:"unreadSince,omitempty"`
+}
+
+// SeenAt is when the session was last looked at.
+func (s *State) SeenAt(key string) time.Time {
+	if t, ok := s.Seen[key]; ok {
+		return t
+	}
+	return s.UnreadSince
+}
+
+// MarkSeen records that the session was looked at, at time at. It reports
+// whether that moved the session's seen time forward.
+func (s *State) MarkSeen(key string, at time.Time) bool {
+	if !at.After(s.SeenAt(key)) {
+		return false
+	}
+	if s.Seen == nil {
+		s.Seen = map[string]time.Time{}
+	}
+	s.Seen[key] = at
+	return true
 }
 
 // DefaultPath is $XDG_STATE_HOME/ephor/state.json or ~/.local/state/ephor/state.json.
@@ -89,6 +116,9 @@ func Load(path string) (*State, error) {
 	}
 	if s.Holds == nil {
 		s.Holds = map[string]Hold{}
+	}
+	if s.Seen == nil {
+		s.Seen = map[string]time.Time{}
 	}
 	return s, nil
 }
