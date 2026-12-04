@@ -876,6 +876,24 @@ func TestDockAgent(t *testing.T) {
 		t.Fatalf("narrow overlay drawer: focus %d, moved %q", h.m.focus, moved)
 	}
 
+	// With an agent docked, ctrl-l goes straight to it from the sidebar, in
+	// both the split and the overlay layout, closing any open drawer.
+	h.send(tea.WindowSizeMsg{Width: 160, Height: 50})
+	h.m.docked, h.m.dockedTitle = "%a", "alpha"
+	moved = nil
+	h.m.focus = focusSide
+	h.keys("ctrl+l")
+	if strings.Join(moved, "") != "R" || h.m.focus != focusSide {
+		t.Fatalf("docked, split: ctrl-l from sidebar moved %q focus %d", moved, h.m.focus)
+	}
+	h.send(tea.WindowSizeMsg{Width: 98, Height: 50})
+	h.keys("h") // open the projects drawer
+	h.keys("ctrl+l")
+	if strings.Join(moved, "") != "RR" || h.m.focus != focusCenter {
+		t.Fatalf("docked, overlay: ctrl-l from drawer moved %q focus %d", moved, h.m.focus)
+	}
+	h.m.docked, h.m.dockedTitle = "", ""
+
 	h.m.opt.Dock = nil
 	h.keys("v")
 	h.mustSee("needs Ephor running inside tmux")

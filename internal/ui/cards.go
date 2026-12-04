@@ -339,8 +339,12 @@ func (m *Model) focusRight() {
 // navigate is ctrl-h/j/k/l, as vim-tmux-navigator does it in Vim: move
 // between panels, and past the edge move to the neighboring tmux pane.
 // In overlay mode, closing an open drawer takes one step; from the full-width
-// center brief, ctrl-l jumps straight to a docked tmux pane.
+// center brief, ctrl-l jumps straight to a docked tmux pane. With an agent
+// docked, ctrl-l goes to it from any panel.
 func (m *Model) navigate(a action) {
+	if a == aNavRight {
+		m.recoverDocked()
+	}
 	l := m.layout()
 	edge := false
 	switch a {
@@ -351,9 +355,19 @@ func (m *Model) navigate(a action) {
 			edge = m.focus == focusSide || m.focus == focusCenter && m.hideSide
 		}
 	case aNavRight:
-		if l.overlay {
+		switch {
+		case m.docked != "":
+			// A docked agent sits to the right of Ephor, so ctrl-l goes
+			// straight to it from any panel. An open drawer closes so Ephor
+			// is tidy when you come back.
+			edge = true
+			if l.overlay && m.focus != focusCenter {
+				m.focus = focusCenter
+				m.ensureCard()
+			}
+		case l.overlay:
 			edge = m.focus != focusSide
-		} else {
+		default:
 			edge = m.focus == focusSessions || m.focus == focusCenter && !l.wide
 		}
 	default:

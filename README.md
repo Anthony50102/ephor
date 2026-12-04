@@ -131,7 +131,7 @@ border, for example `set -g pane-active-border-style 'fg=#82aaff'` with
 | --- | --- |
 | `j` / `k`, `gg` / `G` | move in the focused panel: projects, cards, or sessions |
 | `h` / `l`, `tab` | move one panel left / right, like `ctrl-w h` / `ctrl-w l` |
-| `ctrl-h/j/k/l` | move one panel, or past the edge to the next tmux pane (a docked agent) |
+| `ctrl-h/j/k/l` | move one panel, or past the edge to the next tmux pane; with an agent docked, `ctrl-l` goes straight to it from any panel |
 | `enter` on a card | open a project or thread card; expand any other card (`esc` collapses) |
 | `space e` / `space l` / `space z` | toggle the projects panel / sessions panel / both (zen) |
 | `H` / `L` | previous / next project (like buffers) |
