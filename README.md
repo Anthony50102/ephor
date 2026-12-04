@@ -10,7 +10,8 @@ through every window:
 - **What finished?** Recent results, with markers for anything new since you
   last looked.
 
-Works on Linux and macOS. It only reads state; it never types into your agents.
+Works on Linux and macOS. It reads agent state from disk and tmux, and only
+types into an agent when you ask it to, or to rename it (see below).
 
 ## Install
 
@@ -99,6 +100,17 @@ while `h` / `space e` slides the projects drawer over the left edge and `l` /
 `space l` slides the sessions drawer over the right edge (`esc` or clicking
 outside closes the drawer). On wide screens outside zen mode, `space e` and
 `space l` toggle the pinned side panels.
+
+Sessions are **named after their project and thread** so anyone listing tmux
+windows or agent sessions, including other agents, can see what each one is
+part of. A session `pt serving` filed under Nabu › Serving becomes
+`Nabu › Serving · pt serving`, and its tmux window `Nabu/Serving: pt serving`.
+Moving a session swaps the prefix, unassigning removes it, and renaming a
+project or thread updates every session in it. Ephor's own views keep showing
+the short name. tmux windows are renamed directly; the agent itself is renamed
+by typing its `/rename` command, which Ephor only does when the agent is idle
+at an empty prompt and its pane is not docked or on your screen, so it never
+mixes with something you are typing. `:set noautoname` turns this off.
 
 A session is **unread** (a magenta `●` and a bold title) when it finished a
 turn you have not looked at yet. Docking it, jumping to it, typing to it, or

@@ -61,6 +61,19 @@ type State struct {
 	// tracking began does not all show up as unread at once.
 	Seen        map[string]time.Time `json:"seen,omitempty"`
 	UnreadSince time.Time            `json:"unreadSince,omitempty"`
+
+	// AutoNames remembers the name Ephor gave each session and the name it
+	// had before the project and thread prefix, so moving or unassigning a
+	// session can strip the old prefix. NoAutoName turns renaming off.
+	AutoNames  map[string]AutoName `json:"autoNames,omitempty"`
+	NoAutoName bool                `json:"noAutoName,omitempty"`
+}
+
+// AutoName is a session name Ephor applied: Name is the full name and Base is
+// the part after the project and thread prefix.
+type AutoName struct {
+	Base string `json:"base,omitempty"`
+	Name string `json:"name"`
 }
 
 // SeenAt is when the session was last looked at.

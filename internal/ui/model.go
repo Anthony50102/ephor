@@ -113,6 +113,11 @@ type Options struct {
 	PaneExists func(paneID string) bool
 	DockedPane func() string
 
+	// RenameWindow renames a tmux window and SetHomeName changes the window
+	// name a docked pane returns to. Nil turns window renaming off.
+	RenameWindow func(windowID, name string) error
+	SetHomeName  func(paneID, name string) error
+
 	// LookupSaved resolves a closed assigned session key from disk so :reopen
 	// can bring it back into Recoverable.
 	LookupSaved func(key string, a store.Assignment) (store.SavedSession, bool)
@@ -215,6 +220,8 @@ type Model struct {
 	dockedAt    time.Time
 	blurred     bool // true when tmux/terminal focus is in another pane (e.g. docked agent)
 
+	renameTry map[string]renameTry // last rename attempt per session key
+
 	JumpTarget *tmux.Pane
 }
 
@@ -239,7 +246,7 @@ func New(opt Options) Model {
 	if opt.LiveEvery == 0 {
 		opt.LiveEvery = DefaultLiveEvery
 	}
-	m := Model{opt: opt, st: opt.Store, input: ti, newSince: map[string]time.Time{}, expanded: map[string]bool{}, width: wideEnough, height: 40}
+	m := Model{opt: opt, st: opt.Store, input: ti, newSince: map[string]time.Time{}, expanded: map[string]bool{}, renameTry: map[string]renameTry{}, width: wideEnough, height: 40}
 	m.sums = &summary.Cache{Projects: map[string]summary.Summary{}}
 	if opt.SummaryPath != "" {
 		m.sums = summary.LoadCache(opt.SummaryPath)
@@ -313,6 +320,8 @@ func Run(src core.Sources, opt Options) (*tmux.Pane, error) {
 	self := os.Getenv("TMUX_PANE")
 	opt.Park = func(id string) (bool, error) { return src.Tmux.Park(id, tmux.PoolSession, self) }
 	opt.PaneExists = src.Tmux.PaneExists
+	opt.RenameWindow = src.Tmux.RenameWindow
+	opt.SetHomeName = src.Tmux.SetHomeName
 	opt.LookupSaved = func(key string, a store.Assignment) (store.SavedSession, bool) {
 		return core.SavedFromAssigned(key, a, src)
 	}
@@ -390,6 +399,7 @@ func (m *Model) change(fn func(*store.State) error) bool {
 	m.st = st
 	m.stamp = store.Stamp(m.opt.StatePath)
 	core.ApplyHolds(m.sessions, m.st.Holds)
+	m.labelSessions()
 	m.rebuildSide()
 	return true
 }
@@ -607,6 +617,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncSelection()
 		m.dockGone()
 		m.autoSeen()
+		m.reconcileNames()
+		m.labelSessions()
 		if m.wantKey != "" {
 			for _, s := range m.visible() {
 				if s.Key == m.wantKey {

@@ -522,8 +522,14 @@ func (m Model) runCommand(line string) (tea.Model, tea.Cmd) {
 			m.setRelativeNumbers(false)
 		case "rnu!", "relativenumber!":
 			m.toggleRelativeNumbers()
+		case "autoname":
+			m.setAutoName(true)
+		case "noautoname":
+			m.setAutoName(false)
+		case "autoname!":
+			m.setAutoName(m.st.NoAutoName)
 		default:
-			m.setErr(fmt.Errorf("unknown option: %s (try :set rnu, :set nornu, :set rnu!)", arg))
+			m.setErr(fmt.Errorf("unknown option: %s (try :set rnu, :set nornu, :set noautoname)", arg))
 		}
 	default:
 		m.setErr(fmt.Errorf("not a command: %s (try :q, :help, :new <name>, :hold [note], :resume, :rnu, :undock, :park)", cmd))

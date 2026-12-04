@@ -35,10 +35,16 @@ type Session struct {
 	Held       bool
 	HoldReason string
 	Offline    bool // saved from a previous tmux server; not running yet
+	// Label is a display name that overrides the agent's own name, such as
+	// the name without the project prefix Ephor added to it.
+	Label string
 }
 
 // Title is the best short name for the session.
 func (s Session) Title() string {
+	if s.Label != "" {
+		return s.Label
+	}
 	if s.Info.Name != "" {
 		return s.Info.Name
 	}

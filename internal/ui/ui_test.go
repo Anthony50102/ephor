@@ -563,7 +563,7 @@ func TestLaunchCopilotIntoProject(t *testing.T) {
 		t.Fatalf("launches = %d", len(got))
 	}
 	r := got[0]
-	if r.Dir != dir || r.Window != "nabu-work" || r.Session != tmux.PoolSession {
+	if r.Dir != dir || r.Window != "Nabu Work" || r.Session != tmux.PoolSession {
 		t.Fatalf("request = %+v", r)
 	}
 	id, rest, _ := strings.Cut(strings.TrimPrefix(r.Command, "copilot --session-id "), " ")
@@ -1685,4 +1685,93 @@ func TestUnreadSessions(t *testing.T) {
 	}
 	h.keys("]", "u")
 	h.mustSee("Nothing unread.")
+}
+
+func TestAutoNameSessions(t *testing.T) {
+	a := session("a", "pt serving", agents.Ready, time.Minute, 1)
+	a.Info.ID = "a"
+	a.Pane.SessionName, a.Pane.WindowPanes = "agents", 1
+	busy := session("b", "trainer", agents.Working, time.Minute, 2)
+	busy.Info.ID = "b"
+	busy.Pane.SessionName, busy.Pane.WindowPanes = "agents", 1
+	h := newHarness(t, []core.Session{a, busy}, true)
+	var typed []string
+	var windows []string
+	screen := "─────\n❯\n─────\n -- INSERT --"
+	h.m.opt.Type = func(pane, text string) error { typed = append(typed, pane+" "+text); return nil }
+	h.m.opt.Screen = func(string) (string, error) { return screen, nil }
+	h.m.opt.RenameWindow = func(win, name string) error { windows = append(windows, win+" "+name); return nil }
+
+	h.seedProject("Nabu", "a", now)
+	h.m.change(func(st *store.State) error {
+		p := &st.Projects[0]
+		th, _ := st.AddThread(p.ID, "Serving")
+		st.AssignSession("a", p.ID, th.ID, "", now)
+		st.AssignSession("b", p.ID, th.ID, "", now)
+		return nil
+	})
+	h.send(sessionsMsg{ss: []core.Session{a, busy}})
+
+	// The idle session gets /rename typed into it and its window renamed; the
+	// busy one only gets its window renamed.
+	if len(typed) != 1 || typed[0] != "%a /rename Nabu › Serving · pt serving" {
+		t.Fatalf("typed = %q", typed)
+	}
+	if strings.Join(windows, "|") != "@a Nabu/Serving: pt serving|@b Nabu/Serving: trainer" {
+		t.Fatalf("windows = %q", windows)
+	}
+
+	// Once the agent reports the new name, Ephor remembers the original base.
+	a.Info.Name = "Nabu › Serving · pt serving"
+	a.Pane.WindowName = "Nabu/Serving: pt serving"
+	h.send(sessionsMsg{ss: []core.Session{a, busy}})
+	if rec := h.m.st.AutoNames["a"]; rec.Base != "pt serving" || rec.Name != a.Info.Name {
+		t.Fatalf("auto name record = %+v", rec)
+	}
+	if got, _ := h.m.sessionByKey("a"); got.Title() != "pt serving" {
+		t.Fatalf("Ephor should still show the short name, got %q", got.Title())
+	}
+
+	// Moving it to another project swaps the prefix instead of stacking it.
+	h.m.change(func(st *store.State) error {
+		p, _ := st.AddProject("Infra", now)
+		st.AssignSession("a", p.ID, "", "", now)
+		return nil
+	})
+	typed = nil
+	h.send(sessionsMsg{ss: []core.Session{a, busy}})
+	if len(typed) != 1 || typed[0] != "%a /rename Infra · pt serving" {
+		t.Fatalf("after move typed = %q", typed)
+	}
+
+	// Never type over a draft, into vim normal mode, or into an on-screen pane.
+	for _, sc := range []string{"❯ half a thought", "❯\n -- NORMAL --"} {
+		screen = sc
+		h.m.renameTry = map[string]renameTry{}
+		typed = nil
+		h.send(sessionsMsg{ss: []core.Session{a, busy}})
+		if len(typed) != 0 {
+			t.Fatalf("typed into %q: %q", sc, typed)
+		}
+	}
+	screen = "❯"
+	onScreen := a
+	onScreen.Pane.SessionAttached, onScreen.Pane.WindowLive, onScreen.Pane.PaneActive = true, true, true
+	h.m.renameTry = map[string]renameTry{}
+	typed = nil
+	h.send(sessionsMsg{ss: []core.Session{onScreen, busy}})
+	if len(typed) != 0 {
+		t.Fatalf("typed into an on-screen pane: %q", typed)
+	}
+
+	// :set noautoname stops it.
+	h.keys(":")
+	h.typeText("set noautoname")
+	h.keys("enter")
+	h.m.renameTry = map[string]renameTry{}
+	typed = nil
+	h.send(sessionsMsg{ss: []core.Session{a, busy}})
+	if !h.m.st.NoAutoName || len(typed) != 0 {
+		t.Fatalf("noautoname: flag=%v typed=%q", h.m.st.NoAutoName, typed)
+	}
 }

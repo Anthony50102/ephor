@@ -17,7 +17,7 @@ const sep = "\x1f"
 var paneFormat = strings.Join([]string{
 	"#{session_id}", "#{session_name}", "#{window_id}", "#{window_index}", "#{window_name}",
 	"#{pane_id}", "#{pane_pid}", "#{pane_current_command}", "#{pane_current_path}",
-	"#{window_activity}", "#{window_active}", "#{pane_active}", "#{session_attached}",
+	"#{window_activity}", "#{window_active}", "#{pane_active}", "#{session_attached}", "#{window_panes}",
 }, sep)
 
 // Pane is one tmux pane and the window that contains it.
@@ -37,6 +37,8 @@ type Pane struct {
 	// SessionAttached is true when a tmux client is showing the pane's
 	// session, so an active pane in its active window is on someone's screen.
 	SessionAttached bool
+	// WindowPanes is how many panes share the pane's window.
+	WindowPanes int
 }
 
 // OnScreen reports whether the pane is the active pane of the active window
@@ -112,6 +114,9 @@ func ParsePanes(out string) []Pane {
 		if len(f) > 12 {
 			n, _ := strconv.Atoi(f[12])
 			panes[len(panes)-1].SessionAttached = n > 0
+		}
+		if len(f) > 13 {
+			panes[len(panes)-1].WindowPanes, _ = strconv.Atoi(f[13])
 		}
 	}
 	return panes
@@ -260,6 +265,29 @@ func (c Client) Dock(paneID, hostPane, width string) error {
 		return err
 	}
 	return nil
+}
+
+// RenameWindow sets a window's name. Renaming turns off tmux's
+// automatic-rename for that window, so the name sticks.
+func (c Client) RenameWindow(windowID, name string) error {
+	_, err := c.Run("rename-window", "-t", windowID, name)
+	return err
+}
+
+// SetHomeName changes the window name a docked pane gets back when it is
+// undocked.
+func (c Client) SetHomeName(paneID, name string) error {
+	out, err := c.Run("show-options", "-p", "-v", "-t", paneID, homeOpt)
+	if err != nil {
+		return err
+	}
+	f := strings.Split(strings.TrimSpace(out), sep)
+	if len(f) < 4 {
+		return fmt.Errorf("pane %s has no home to update", paneID)
+	}
+	f[3] = name
+	_, err = c.Run("set-option", "-p", "-t", paneID, homeOpt, strings.Join(f, sep))
+	return err
 }
 
 // Rehome updates a docked pane's saved return address so Undock sends it to

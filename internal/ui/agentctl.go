@@ -116,7 +116,15 @@ func (m *Model) launch(dir, task string) tea.Cmd {
 			return nil
 		}
 	}
-	req := LaunchReq{Session: tmux.PoolSession, Dir: dir, Window: windowName(name), Command: copilotCommand(id, name, task)}
+	window := windowName(name)
+	if p := m.st.Project(pid); p != nil {
+		thread := ""
+		if t := p.Thread(tid); t != nil {
+			thread = t.Name
+		}
+		window = windowLabel(p.Name, thread, "")
+	}
+	req := LaunchReq{Session: tmux.PoolSession, Dir: dir, Window: window, Command: copilotCommand(id, name, task)}
 	pane, err := m.opt.Launch(req)
 	if err != nil {
 		if pid != "" {
