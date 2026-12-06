@@ -11,6 +11,7 @@ import (
 
 	"github.com/Anthony50102/ephor/internal/cloud"
 	"github.com/Anthony50102/ephor/internal/core"
+	"github.com/charmbracelet/lipgloss"
 )
 
 type cloudMsg struct {
@@ -279,6 +280,10 @@ func (m Model) cloudSection(ss []core.Session, w, limit int, compact bool) ([]st
 			lines = append(lines, spread(bucketHead(r.Bucket()), m.bucketCost(rows, r.Bucket()), w))
 		}
 		right, rw := m.cloudStatus(r)
+		if mark := m.shellMark(r); mark != "" && !compact {
+			right = mark + right
+			rw += lipgloss.Width(mark)
+		}
 		name := sText
 		if r.Gone() {
 			name = sSubtle

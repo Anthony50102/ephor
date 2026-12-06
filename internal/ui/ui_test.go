@@ -762,6 +762,38 @@ func TestInfraCards(t *testing.T) {
 	if len(launched) != 1 || launched[0].Command != copied[0] {
 		t.Fatalf("launched %+v", launched)
 	}
+	if r := launched[0]; r.Session != tmux.PoolSession || r.Window != "ml: vm box" || r.BeforeType == nil {
+		t.Fatalf("a VM shell should open in the agents session, named for the project, tagged before typing: %+v", r)
+	}
+
+	// The shell is reused: s again switches to it instead of opening another.
+	h.keys("s")
+	if len(launched) != 1 {
+		t.Fatalf("s should reuse the open shell, launched %d", len(launched))
+	}
+	// v docks that same shell beside Ephor, and v again sends it back.
+	var dockLog []string
+	h.m.opt.Dock = func(id string) error { dockLog = append(dockLog, "dock "+id); return nil }
+	h.m.opt.Undock = func(id string) error { dockLog = append(dockLog, "undock "+id); return nil }
+	h.keys("v")
+	if h.m.docked != "%7" || h.m.dockedTitle != "vm box" || len(launched) != 1 {
+		t.Fatalf("v should dock the existing shell: docked=%q title=%q launched=%d", h.m.docked, h.m.dockedTitle, len(launched))
+	}
+	h.send(tea.FocusMsg{})
+	h.mustSee("⇄ docked", "⇄ vm box")
+	h.keys("v")
+	if h.m.docked != "" || strings.Join(dockLog, "|") != "dock %7|undock %7" {
+		t.Fatalf("v again should send the shell back: docked=%q log=%q", h.m.docked, dockLog)
+	}
+	// If ssh ended, the reused pane sits at a local prompt; s logs in again.
+	var retyped []string
+	h.m.opt.Type = func(pane, text string) error { retyped = append(retyped, pane+" "+text); return nil }
+	h.m.shells[cloudID(h, "box")] = tmux.Shell{PaneID: "%7", Command: "zsh"}
+	h.keys("s")
+	if len(retyped) != 1 || retyped[0] != "%7 "+copied[0] || len(launched) != 1 {
+		t.Fatalf("s on an ended shell should log in again: typed=%q launched=%d", retyped, len(launched))
+	}
+	h.m.opt.Dock, h.m.opt.Undock, h.m.opt.Type = nil, nil, nil
 
 	// Opening the cluster asks kubectl, with the agent's own access flags.
 	h.keys("esc", "g", "g")

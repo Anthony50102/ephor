@@ -41,6 +41,11 @@ func (m *Model) toggleDock() tea.Cmd {
 		m.setErr(fmt.Errorf("docking an agent needs Ephor running inside tmux"))
 		return nil
 	}
+	// v on a machine or cluster under INFRASTRUCTURE docks a shell on it.
+	if r, ok := m.cardRow(); ok {
+		m.dockShell(r)
+		return nil
+	}
 	m.recoverDocked()
 	s, ok := m.selected()
 	if ok && s.Offline {

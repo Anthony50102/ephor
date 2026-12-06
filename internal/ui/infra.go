@@ -311,41 +311,15 @@ func (m *Model) copyAccess() {
 	m.setStatus("Copied: " + text)
 }
 
-// connect opens a tmux window logged in to the highlighted machine, or, for
-// a cluster, listing its nodes with a node shell command ready to finish.
+// connect is s on a machine or cluster: switch to its shell, opening one
+// in the agents session if none is open yet.
 func (m *Model) connect() {
 	r, ok := m.cardRow()
 	if !ok {
 		m.setErr(fmt.Errorf("highlight a machine or cluster under INFRASTRUCTURE to open a shell on it"))
 		return
 	}
-	if m.opt.Launch == nil {
-		m.setErr(fmt.Errorf("opening a shell needs tmux"))
-		return
-	}
-	home, _ := os.UserHomeDir()
-	req := LaunchReq{Dir: home, Window: windowName("sh " + r.Name)}
-	if isCluster(r) {
-		a := kubeAccess(r)
-		req.Command = strings.TrimSpace("kubectl "+a) + " get nodes -L agentpool,karpenter.sh/nodepool,node.kubernetes.io/instance-type"
-		req.Pretype = strings.TrimSpace("kubectl "+a) + " debug -it --image=" + debugImage + " node/"
-	} else if l, ok := loginFor(r); ok {
-		req.Command = l.line(portOpen(l.port))
-	} else {
-		m.setErr(fmt.Errorf("no way to log in to a %s", strings.ToLower(r.Kind)))
-		return
-	}
-	pane, err := m.opt.Launch(req)
-	if err != nil {
-		m.setErr(err)
-		return
-	}
-	if m.opt.Show != nil {
-		if err := m.opt.Show(pane); err == nil {
-			return
-		}
-	}
-	m.setStatus("Opened tmux window " + req.Window)
+	m.goToShell(r)
 }
 
 // ---- the expanded resource card ----

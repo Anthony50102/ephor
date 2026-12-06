@@ -113,6 +113,11 @@ type Options struct {
 	PaneExists func(paneID string) bool
 	DockedPane func() string
 
+	// Shells lists the shell panes Ephor opened on machines and clusters, by
+	// resource ID, and TagShell marks a new pane as one. Nil turns reuse off.
+	Shells   func() (map[string]tmux.Shell, error)
+	TagShell func(paneID, id string) error
+
 	// RenameWindow renames a tmux window and SetHomeName changes the window
 	// name a docked pane returns to. Nil turns window renaming off.
 	RenameWindow func(windowID, name string) error
@@ -220,14 +225,16 @@ type Model struct {
 	dockedAt    time.Time
 	blurred     bool // true when tmux/terminal focus is in another pane (e.g. docked agent)
 
-	renameTry map[string]renameTry // last rename attempt per session key
+	renameTry map[string]renameTry  // last rename attempt per session key
+	shells    map[string]tmux.Shell // shell panes on resources, by resource ID
 
 	JumpTarget *tmux.Pane
 }
 
 type sessionsMsg struct {
-	ss  []core.Session
-	err error
+	ss     []core.Session
+	err    error
+	shells map[string]tmux.Shell // nil when not listed
 }
 
 type tickMsg struct{}
@@ -320,6 +327,8 @@ func Run(src core.Sources, opt Options) (*tmux.Pane, error) {
 	self := os.Getenv("TMUX_PANE")
 	opt.Park = func(id string) (bool, error) { return src.Tmux.Park(id, tmux.PoolSession, self) }
 	opt.PaneExists = src.Tmux.PaneExists
+	opt.Shells = src.Tmux.Shells
+	opt.TagShell = src.Tmux.TagShell
 	opt.RenameWindow = src.Tmux.RenameWindow
 	opt.SetHomeName = src.Tmux.SetHomeName
 	opt.LookupSaved = func(key string, a store.Assignment) (store.SavedSession, bool) {
@@ -361,10 +370,16 @@ func Run(src core.Sources, opt Options) (*tmux.Pane, error) {
 }
 
 func (m Model) refresh() tea.Cmd {
-	d := m.opt.Discover
+	d, sh := m.opt.Discover, m.opt.Shells
 	return func() tea.Msg {
 		ss, err := d()
-		return sessionsMsg{ss, err}
+		msg := sessionsMsg{ss: ss, err: err}
+		if sh != nil {
+			if shells, err := sh(); err == nil {
+				msg.shells = shells
+			}
+		}
+		return msg
 	}
 }
 
@@ -611,6 +626,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadErr = msg.err
 		if msg.err == nil {
 			m.sessions = msg.ss
+		}
+		if msg.shells != nil {
+			m.shells = msg.shells
 		}
 		m.reload()
 		core.ApplyHolds(m.sessions, m.st.Holds)

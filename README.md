@@ -112,6 +112,15 @@ by typing its `/rename` command, which Ephor only does when the agent is idle
 at an empty prompt and its pane is not docked or on your screen, so it never
 mixes with something you are typing. `:set noautoname` turns this off.
 
+Machines and clusters under **INFRASTRUCTURE** can be docked like agents.
+Highlight one and press `v` to dock a shell on it beside Ephor, logged in the
+way the agent logged in (its own `ssh`, a bastion tunnel, or `az ssh vm`); `v`
+again sends it back. `s` switches to that shell instead. Each resource gets
+one shell, kept in the background `agents` session, tagged in tmux, and
+reused, so you never stack up duplicate ssh windows. If its ssh session has
+ended, Ephor logs in again. Rows with an open shell show `● shell`, or
+`⇄ docked` while docked.
+
 A session is **unread** (a magenta `●` and a bold title) when it finished a
 turn you have not looked at yet. Docking it, jumping to it, typing to it, or
 having its pane on screen in an attached tmux session marks it read. `]u` /
@@ -145,7 +154,7 @@ border, for example `set -g pane-active-border-style 'fg=#82aaff'` with
 | `n` `t` `e` `r` `d` | new project, new thread, describe, rename, delete |
 | `/` | filter sessions (`esc` clears); `space space` searches all |
 | `u` / `space s` | refresh now / rewrite this project's summary |
-| `y` / `s` on an INFRASTRUCTURE row | copy how to reach the machine or cluster / open a shell on it in a new tmux window |
+| `v` / `s` / `y` on an INFRASTRUCTURE row | dock a shell on the machine or cluster beside Ephor (`v` again sends it back) / switch to that shell / copy how to reach it |
 | `space c` | check cloud resources with Azure (and open clusters with kubectl) now |
 | `:q`, `:new <name>`, `:park`, `:park-all`, `:help` | command line |
 | `space`, `?` | which-key menu, all keys |

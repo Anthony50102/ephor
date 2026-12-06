@@ -267,6 +267,39 @@ func (c Client) Dock(paneID, hostPane, width string) error {
 	return nil
 }
 
+// shellOpt tags a pane Ephor opened as a shell on a machine or cluster with
+// that resource's ID, so the same shell is found and reused later.
+const shellOpt = "@ephor-shell"
+
+// Shell is a pane Ephor opened on a resource.
+type Shell struct {
+	PaneID  string
+	Command string // the pane's foreground command, e.g. ssh or zsh
+}
+
+// Shells maps resource IDs to the live shell panes opened for them.
+func (c Client) Shells() (map[string]Shell, error) {
+	out, err := c.Run("list-panes", "-a", "-F", "#{pane_id}"+sep+"#{"+shellOpt+"}"+sep+"#{pane_current_command}")
+	if err != nil {
+		return nil, err
+	}
+	shells := map[string]Shell{}
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Split(l, sep)
+		if len(f) < 3 || f[0] == "" || f[1] == "" {
+			continue
+		}
+		shells[f[1]] = Shell{PaneID: f[0], Command: f[2]}
+	}
+	return shells, nil
+}
+
+// TagShell marks paneID as the shell for resource id.
+func (c Client) TagShell(paneID, id string) error {
+	_, err := c.Run("set-option", "-p", "-t", paneID, shellOpt, id)
+	return err
+}
+
 // RenameWindow sets a window's name. Renaming turns off tmux's
 // automatic-rename for that window, so the name sticks.
 func (c Client) RenameWindow(windowID, name string) error {
