@@ -84,6 +84,7 @@ Flags:
 	snapPath := store.DefaultSnapshotPath(*statePath)
 	switch fs.Arg(0) {
 	case "":
+		ui.UpgradeColors(os.Getenv)
 		opt := ui.Options{Store: st, StatePath: *statePath, SnapshotPath: snapPath,
 			Summarize: run, SummaryPath: filepath.Join(dir, "summaries.json"), SummaryEvery: *every,
 			CloudPath: filepath.Join(dir, "cloud.json"), CheckLive: check,

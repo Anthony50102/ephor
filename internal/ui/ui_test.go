@@ -1825,3 +1825,24 @@ func TestAutoNameSessions(t *testing.T) {
 		t.Fatalf("noautoname: flag=%v typed=%q", h.m.st.NoAutoName, typed)
 	}
 }
+
+func TestTrueColorTerminal(t *testing.T) {
+	env := func(kv map[string]string) func(string) string {
+		return func(k string) string { return kv[k] }
+	}
+	cases := []struct {
+		kv   map[string]string
+		want bool
+	}{
+		{map[string]string{"WT_SESSION": "x", "TERM": "xterm-256color"}, true},
+		{map[string]string{"TERM_PROGRAM": "iTerm.app"}, true},
+		{map[string]string{"TERM_PROGRAM": "Apple_Terminal"}, false},
+		{map[string]string{"TERM": "xterm-256color"}, false},
+		{map[string]string{"WT_SESSION": "x", "NO_COLOR": "1"}, false},
+	}
+	for _, c := range cases {
+		if got := trueColorTerminal(env(c.kv)); got != c.want {
+			t.Errorf("trueColorTerminal(%v) = %v, want %v", c.kv, got, c.want)
+		}
+	}
+}
