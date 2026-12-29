@@ -272,7 +272,20 @@ func restoreCLI(src core.Sources, st *store.State, snapPath string, args []strin
 		targets = append(targets, s)
 	}
 
-	if len(targets) == 0 {
+	// Machine shells from before the restart come back too, reconnecting by
+	// themselves through the script Ephor wrote when they were opened.
+	var shells []store.SavedShell
+	for _, sh := range snap.RecoverableShells(serverID) {
+		if wantPID != "" && sh.Project != wantPID {
+			continue
+		}
+		if _, err := os.Stat(sh.Script); err != nil {
+			continue
+		}
+		shells = append(shells, sh)
+	}
+
+	if len(targets) == 0 && len(shells) == 0 {
 		if skippedHeld > 0 {
 			fmt.Printf("No active sessions to restore (%d on hold; pass --all to restore them).\n", skippedHeld)
 			return nil
@@ -296,6 +309,9 @@ func restoreCLI(src core.Sources, st *store.State, snapPath string, args []strin
 		for _, s := range targets {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
 				projectName(s.Key), core.ResumeWindowName(s), s.Kind, s.Title(), core.ResumeCommand(s.Kind, s.Info.ID))
+		}
+		for _, sh := range shells {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", projectByID(st, sh.Project), sh.Window, "shell", sh.Title, "bash "+sh.Script)
 		}
 		if err := w.Flush(); err != nil {
 			return err
@@ -333,6 +349,22 @@ func restoreCLI(src core.Sources, st *store.State, snapPath string, args []strin
 		}
 		fmt.Printf("Restored %-24s -> %s:%s (%s)%s\n", s.Title(), tmux.PoolSession, win, projectName(s.Key), note)
 	}
+	home, _ := os.UserHomeDir()
+	var restoredShells []store.SavedShell
+	for _, sh := range shells {
+		pane, err := src.Tmux.NewWindow(tmux.PoolSession, sh.Window, home)
+		if err != nil {
+			return fmt.Errorf("open tmux window for %s: %w", sh.Title, err)
+		}
+		if err := src.Tmux.TagShell(pane, sh.Key); err != nil {
+			return fmt.Errorf("tag the shell for %s: %w", sh.Title, err)
+		}
+		if err := src.Tmux.Type(pane, "bash '"+strings.ReplaceAll(sh.Script, "'", `'\''`)+"'"); err != nil {
+			return fmt.Errorf("start the shell for %s: %w", sh.Title, err)
+		}
+		restoredShells = append(restoredShells, sh)
+		fmt.Printf("Reconnecting %-20s -> %s:%s (%s)\n", sh.Title, tmux.PoolSession, sh.Window, projectByID(st, sh.Project))
+	}
 	if len(parkPanes) > 0 {
 		// Wait briefly for zsh + CLI startup OSC color detection in the
 		// attached session before parking the restored windows into agents.
@@ -353,6 +385,11 @@ func restoreCLI(src core.Sources, st *store.State, snapPath string, args []strin
 			ch = s.Sync(newServerID, savedLive, now, st.Assigned) || ch
 		}
 		if s.Dismiss(restoredKeys...) {
+			ch = true
+		}
+		for _, sh := range restoredShells {
+			sh.Server, sh.SeenAt = newServerID, now
+			s.PutShell(sh)
 			ch = true
 		}
 		return ch, nil
@@ -561,4 +598,12 @@ func clip(s string, n int) string {
 		return string(r[:n-1]) + "…"
 	}
 	return s
+}
+
+// projectByID names a project for restore output.
+func projectByID(st *store.State, pid string) string {
+	if p := st.Project(pid); p != nil {
+		return p.Name
+	}
+	return "-"
 }

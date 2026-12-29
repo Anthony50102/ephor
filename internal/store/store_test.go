@@ -184,3 +184,29 @@ func TestSnapshotKeepsKilledAssignedSessions(t *testing.T) {
 		t.Fatalf("after resume: live=%+v recoverable=%+v", snap.Live, snap.Recoverable)
 	}
 }
+
+func TestSnapshotShellsSurviveRestart(t *testing.T) {
+	now := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	s := &Snapshot{}
+	s.PutShell(SavedShell{Key: "box", Title: "vm box", Script: "/s/box.sh", Server: "A"})
+	s.PutShell(SavedShell{Key: "gone", Title: "vm gone", Script: "/s/gone.sh", Server: "A"})
+
+	// On server A, box is live and gone was closed: gone is forgotten.
+	s.SyncShells("A", map[string]bool{"box": true}, now)
+	if len(s.Shells) != 1 || s.Shells[0].Key != "box" || len(s.RecoverableShells("A")) != 0 {
+		t.Fatalf("after closing on the same server: %+v", s.Shells)
+	}
+	// After a reboot (server B) with nothing open, box is recoverable.
+	s.SyncShells("B", nil, now)
+	if rec := s.RecoverableShells("B"); len(rec) != 1 || rec[0].Key != "box" {
+		t.Fatalf("after reboot: recoverable = %+v", rec)
+	}
+	// Restarting it stamps it with the new server.
+	s.SyncShells("B", map[string]bool{"box": true}, now)
+	if len(s.RecoverableShells("B")) != 0 || s.Shells[0].Server != "B" {
+		t.Fatalf("after restart: %+v", s.Shells)
+	}
+	if !s.DismissShells("box") || len(s.Shells) != 0 {
+		t.Fatal("DismissShells should forget the shell")
+	}
+}

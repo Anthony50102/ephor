@@ -51,6 +51,86 @@ type Snapshot struct {
 	UpdatedAt   time.Time      `json:"updatedAt,omitempty"`
 	Live        []SavedSession `json:"live,omitempty"`
 	Recoverable []SavedSession `json:"recoverable,omitempty"`
+	Shells      []SavedShell   `json:"shells,omitempty"`
+}
+
+// SavedShell is a shell Ephor keeps open on a machine. Server is the tmux
+// server it last ran on: a shell from an earlier server (after a reboot or a
+// tmux restart) is recoverable, while one closed on the current server is
+// forgotten.
+type SavedShell struct {
+	Key     string    `json:"key"`               // the pane tag, from the resource ID
+	Title   string    `json:"title"`             // e.g. "vm gpu-box"
+	Window  string    `json:"window,omitempty"`  // tmux window name
+	Script  string    `json:"script"`            // the reconnecting login script
+	Project string    `json:"project,omitempty"` // where it was opened from
+	Thread  string    `json:"thread,omitempty"`
+	Server  string    `json:"server,omitempty"`
+	SeenAt  time.Time `json:"seenAt"`
+}
+
+// PutShell records or updates a shell.
+func (s *Snapshot) PutShell(sh SavedShell) {
+	for i := range s.Shells {
+		if s.Shells[i].Key == sh.Key {
+			s.Shells[i] = sh
+			return
+		}
+	}
+	s.Shells = append(s.Shells, sh)
+}
+
+// SyncShells reconciles shells with the tagged panes live on serverID: live
+// shells are stamped with the server, shells closed on this server are
+// dropped, and shells from an earlier server are kept as recoverable.
+func (s *Snapshot) SyncShells(serverID string, live map[string]bool, now time.Time) bool {
+	if serverID == "" {
+		return false
+	}
+	changed := false
+	kept := s.Shells[:0]
+	for _, sh := range s.Shells {
+		switch {
+		case live[sh.Key]:
+			if sh.Server != serverID {
+				sh.Server, sh.SeenAt, changed = serverID, now, true
+			}
+		case sh.Server == serverID:
+			changed = true
+			continue
+		}
+		kept = append(kept, sh)
+	}
+	s.Shells = kept
+	return changed
+}
+
+// RecoverableShells are shells that ran on an earlier tmux server.
+func (s *Snapshot) RecoverableShells(serverID string) []SavedShell {
+	var out []SavedShell
+	for _, sh := range s.Shells {
+		if sh.Server != serverID {
+			out = append(out, sh)
+		}
+	}
+	return out
+}
+
+// DismissShells forgets shells by key.
+func (s *Snapshot) DismissShells(keys ...string) bool {
+	drop := map[string]bool{}
+	for _, k := range keys {
+		drop[k] = true
+	}
+	kept := s.Shells[:0]
+	for _, sh := range s.Shells {
+		if !drop[sh.Key] {
+			kept = append(kept, sh)
+		}
+	}
+	changed := len(kept) != len(s.Shells)
+	s.Shells = kept
+	return changed
 }
 
 // DefaultSnapshotPath places snapshot.json alongside statePath.

@@ -4,6 +4,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -114,9 +115,21 @@ type Options struct {
 	DockedPane func() string
 
 	// Shells lists the shell panes Ephor opened on machines and clusters, by
-	// resource ID, and TagShell marks a new pane as one. Nil turns reuse off.
+	// key, and TagShell marks a new pane as one. Nil turns reuse off.
+	// PaneIdle reports whether a pane's shell is at its prompt with nothing
+	// running, so a stopped shell can be started again.
 	Shells   func() (map[string]tmux.Shell, error)
-	TagShell func(paneID, id string) error
+	TagShell func(paneID, key string) error
+	PaneIdle func(paneID string) bool
+
+	// ShellDir holds the reconnecting login scripts for machine shells.
+	// SyncShells records which remembered shells are live and returns the
+	// ones from an earlier tmux server; SaveShell remembers a shell and
+	// ForgetShells drops remembered ones. Nil keeps shells in memory only.
+	ShellDir     string
+	SyncShells   func(live map[string]tmux.Shell) []store.SavedShell
+	SaveShell    func(store.SavedShell)
+	ForgetShells func(keys ...string)
 
 	// RenameWindow renames a tmux window and SetHomeName changes the window
 	// name a docked pane returns to. Nil turns window renaming off.
@@ -225,16 +238,19 @@ type Model struct {
 	dockedAt    time.Time
 	blurred     bool // true when tmux/terminal focus is in another pane (e.g. docked agent)
 
-	renameTry map[string]renameTry  // last rename attempt per session key
-	shells    map[string]tmux.Shell // shell panes on resources, by resource ID
+	renameTry     map[string]renameTry        // last rename attempt per session key
+	shells        map[string]tmux.Shell       // live shell panes, by shell key
+	offlineShells map[string]store.SavedShell // shells from before a reboot, by key
 
 	JumpTarget *tmux.Pane
 }
 
 type sessionsMsg struct {
-	ss     []core.Session
-	err    error
-	shells map[string]tmux.Shell // nil when not listed
+	ss      []core.Session
+	err     error
+	shells  map[string]tmux.Shell // nil when not listed
+	offline []store.SavedShell
+	synced  bool // offline was read from the snapshot
 }
 
 type tickMsg struct{}
@@ -329,6 +345,48 @@ func Run(src core.Sources, opt Options) (*tmux.Pane, error) {
 	opt.PaneExists = src.Tmux.PaneExists
 	opt.Shells = src.Tmux.Shells
 	opt.TagShell = src.Tmux.TagShell
+	opt.PaneIdle = func(pane string) bool {
+		pid, err := src.Tmux.PanePID(pane)
+		if err != nil {
+			return false
+		}
+		table, err := src.Procs()
+		if err != nil {
+			return false
+		}
+		return len(table.Descendants(pid)) <= 1
+	}
+	if opt.StatePath != "" {
+		opt.ShellDir = filepath.Join(filepath.Dir(opt.StatePath), "shells")
+	}
+	if snapPath != "" {
+		opt.SyncShells = func(live map[string]tmux.Shell) []store.SavedShell {
+			server, _ := src.Tmux.ServerID()
+			keys := make(map[string]bool, len(live))
+			for k := range live {
+				keys[k] = true
+			}
+			snap, err := store.UpdateSnapshot(snapPath, func(s *store.Snapshot) (bool, error) {
+				return s.SyncShells(server, keys, nowFn()), nil
+			})
+			if err != nil || server == "" {
+				return nil
+			}
+			return snap.RecoverableShells(server)
+		}
+		opt.SaveShell = func(sh store.SavedShell) {
+			sh.Server, _ = src.Tmux.ServerID()
+			_, _ = store.UpdateSnapshot(snapPath, func(s *store.Snapshot) (bool, error) {
+				s.PutShell(sh)
+				return true, nil
+			})
+		}
+		opt.ForgetShells = func(keys ...string) {
+			_, _ = store.UpdateSnapshot(snapPath, func(s *store.Snapshot) (bool, error) {
+				return s.DismissShells(keys...), nil
+			})
+		}
+	}
 	opt.RenameWindow = src.Tmux.RenameWindow
 	opt.SetHomeName = src.Tmux.SetHomeName
 	opt.LookupSaved = func(key string, a store.Assignment) (store.SavedSession, bool) {
@@ -370,13 +428,16 @@ func Run(src core.Sources, opt Options) (*tmux.Pane, error) {
 }
 
 func (m Model) refresh() tea.Cmd {
-	d, sh := m.opt.Discover, m.opt.Shells
+	d, sh, sync := m.opt.Discover, m.opt.Shells, m.opt.SyncShells
 	return func() tea.Msg {
 		ss, err := d()
 		msg := sessionsMsg{ss: ss, err: err}
 		if sh != nil {
 			if shells, err := sh(); err == nil {
 				msg.shells = shells
+				if sync != nil {
+					msg.offline, msg.synced = sync(shells), true
+				}
 			}
 		}
 		return msg
@@ -629,6 +690,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.shells != nil {
 			m.shells = msg.shells
+		}
+		if msg.synced {
+			m.offlineShells = map[string]store.SavedShell{}
+			for _, sh := range msg.offline {
+				if _, live := m.shells[sh.Key]; !live {
+					m.offlineShells[sh.Key] = sh
+				}
+			}
 		}
 		m.reload()
 		core.ApplyHolds(m.sessions, m.st.Holds)

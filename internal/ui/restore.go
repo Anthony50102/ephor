@@ -260,9 +260,36 @@ func (m *Model) restoreScope(includeHeld bool) tea.Cmd {
 		return nil
 	}
 	sc, label := m.restoreTargetScope()
+	started, skipped, shellErr := m.restoreShells(sc)
+	cmd := m.restoreSessionsIn(sc, label, includeHeld)
+	if started == 0 && skipped == 0 && shellErr == nil {
+		return cmd
+	}
+	var msg string
+	if started > 0 {
+		msg = fmt.Sprintf("Reconnecting %s.", plural(started, "machine shell"))
+	}
+	if skipped > 0 {
+		msg = strings.TrimSpace(msg + fmt.Sprintf(" Skipped %s whose machine is off.", plural(skipped, "shell")))
+	}
+	if shellErr != nil {
+		msg = strings.TrimSpace(msg + " Some shells failed: " + shellErr.Error())
+	}
+	if m.status == noOfflineHere {
+		m.setStatus(msg)
+	} else {
+		m.status = strings.TrimSpace(m.status + " " + msg)
+	}
+	return tea.Batch(cmd, delayedRefreshCmd())
+}
+
+const noOfflineHere = "No offline sessions to restore here."
+
+// restoreSessionsIn restores the offline sessions in scope sc.
+func (m *Model) restoreSessionsIn(sc sideItem, label string, includeHeld bool) tea.Cmd {
 	all := m.offlineIn(sc)
 	if len(all) == 0 {
-		m.setStatus("No offline sessions to restore here.")
+		m.setStatus(noOfflineHere)
 		return nil
 	}
 	var targets []core.Session
@@ -330,9 +357,14 @@ func (m *Model) dismissOffline(s core.Session) {
 // dismissScopeOffline removes all offline sessions in the current scope.
 func (m *Model) dismissScopeOffline() {
 	sc, label := m.restoreTargetScope()
+	shells := m.dismissShells(sc)
 	all := m.offlineIn(sc)
 	if len(all) == 0 {
-		m.setStatus("No offline sessions to dismiss here.")
+		if shells > 0 {
+			m.setStatus(fmt.Sprintf("Forgot %s.", plural(shells, "machine shell")))
+		} else {
+			m.setStatus("No offline sessions to dismiss here.")
+		}
 		return
 	}
 	keys := make([]string, 0, len(all))

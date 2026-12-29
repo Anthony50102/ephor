@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -758,15 +762,51 @@ func TestInfraCards(t *testing.T) {
 	if len(copied) != 1 || !strings.HasPrefix(copied[0], tunnel+" >/dev/null 2>&1 & sleep 10; ssh -p 2299") {
 		t.Fatalf("copied %q", copied)
 	}
+	// s opens one shell that runs a reconnecting login script.
+	shellDir := t.TempDir()
+	h.m.opt.ShellDir = shellDir
+	var tags, saved []string
+	h.m.opt.TagShell = func(pane, key string) error { tags = append(tags, pane+" "+key); return nil }
+	h.m.opt.SaveShell = func(sh store.SavedShell) { saved = append(saved, sh.Key+" "+sh.Title+" "+sh.Script) }
+	h.m.opt.Launch = func(r LaunchReq) (string, error) {
+		launched = append(launched, r)
+		return "%7", r.BeforeType("%7")
+	}
 	h.keys("s")
-	if len(launched) != 1 || launched[0].Command != copied[0] {
+	key := url.QueryEscape(cloudID(h, "box"))
+	if len(launched) != 1 {
 		t.Fatalf("launched %+v", launched)
 	}
-	if r := launched[0]; r.Session != tmux.PoolSession || r.Window != "ml: vm box" || r.BeforeType == nil {
-		t.Fatalf("a VM shell should open in the agents session, named for the project, tagged before typing: %+v", r)
+	r := launched[0]
+	script := scriptPath(shellDir, "vm box", key)
+	if r.Session != tmux.PoolSession || r.Window != "ml: vm box" || r.Command != "bash '"+script+"'" {
+		t.Fatalf("a VM shell should run its script in the agents session, named for the project: %+v", r)
+	}
+	// The tag must not contain the NUL bytes resource IDs use internally;
+	// tmux cannot be given one, which once made every shell untagged.
+	if len(tags) != 1 || tags[0] != "%7 "+key || strings.ContainsRune(tags[0], 0) {
+		t.Fatalf("tags = %q", tags)
+	}
+	if len(saved) != 1 || saved[0] != key+" vm box "+script {
+		t.Fatalf("saved = %q", saved)
+	}
+	body, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"login() { ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o ConnectTimeout=20 -p 2299 azureuser@127.0.0.1; }",
+		"tunnel() { " + tunnel + " >/dev/null 2>&1; }",
+		"port='2299'",
+		`lost() { [ "$1" -eq 255 ]; }`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("script is missing %q:\n%s", want, body)
+		}
 	}
 
 	// The shell is reused: s again switches to it instead of opening another.
+	h.m.shells = map[string]tmux.Shell{key: {PaneID: "%7"}}
 	h.keys("s")
 	if len(launched) != 1 {
 		t.Fatalf("s should reuse the open shell, launched %d", len(launched))
@@ -785,15 +825,38 @@ func TestInfraCards(t *testing.T) {
 	if h.m.docked != "" || strings.Join(dockLog, "|") != "dock %7|undock %7" {
 		t.Fatalf("v again should send the shell back: docked=%q log=%q", h.m.docked, dockLog)
 	}
-	// If ssh ended, the reused pane sits at a local prompt; s logs in again.
+	// A shell that is still connected (or reconnecting) is left alone; one
+	// back at its local prompt is started again.
 	var retyped []string
+	idle := false
 	h.m.opt.Type = func(pane, text string) error { retyped = append(retyped, pane+" "+text); return nil }
-	h.m.shells[cloudID(h, "box")] = tmux.Shell{PaneID: "%7", Command: "zsh"}
+	h.m.opt.PaneIdle = func(string) bool { return idle }
 	h.keys("s")
-	if len(retyped) != 1 || retyped[0] != "%7 "+copied[0] || len(launched) != 1 {
-		t.Fatalf("s on an ended shell should log in again: typed=%q launched=%d", retyped, len(launched))
+	if len(retyped) != 0 {
+		t.Fatalf("s typed into a connected shell: %q", retyped)
 	}
-	h.m.opt.Dock, h.m.opt.Undock, h.m.opt.Type = nil, nil, nil
+	idle = true
+	h.keys("s")
+	if len(retyped) != 1 || retyped[0] != "%7 bash '"+script+"'" || len(launched) != 1 {
+		t.Fatalf("s on an ended shell should start it again: typed=%q launched=%d", retyped, len(launched))
+	}
+
+	// After a reboot the shell is remembered: the row shows it offline and R
+	// starts it again from its script.
+	h.m.shells = map[string]tmux.Shell{}
+	h.m.offlineShells = map[string]store.SavedShell{key: {Key: key, Title: "vm box", Window: "ml: vm box", Script: script, Project: h.m.scope().pid}}
+	h.mustSee("◌ shell")
+	h.keys("R")
+	if len(launched) != 2 || launched[1].Command != "bash '"+script+"'" || launched[1].Window != "ml: vm box" {
+		t.Fatalf("R should restart the remembered shell: %+v", launched)
+	}
+	if _, still := h.m.offlineShells[key]; still {
+		t.Fatal("a restarted shell should no longer be offline")
+	}
+	h.mustSee("Reconnecting 1 machine shell.")
+	h.m.opt.Dock, h.m.opt.Undock, h.m.opt.Type, h.m.opt.PaneIdle = nil, nil, nil, nil
+	h.m.opt.Launch = func(r LaunchReq) (string, error) { launched = append(launched, r); return "%8", nil }
+	launched = launched[:1]
 
 	// Opening the cluster asks kubectl, with the agent's own access flags.
 	h.keys("esc", "g", "g")
@@ -812,7 +875,7 @@ func TestInfraCards(t *testing.T) {
 	}
 	h.mustSee("sys", "System · 2× D4as_v5", "$0.50/h", "aks-sys-0", "train", "failed (BackoffLimitExceeded)", "+ 1 other job in these namespaces: 1 running")
 	h.keys("s")
-	if r := launched[1]; !strings.HasPrefix(r.Command, "kubectl --context aks1 get nodes") || r.Pretype != "kubectl --context aks1 debug -it --image="+debugImage+" node/" {
+	if r := launched[len(launched)-1]; !strings.HasPrefix(r.Command, "kubectl --context aks1 get nodes") || r.Pretype != "kubectl --context aks1 debug -it --image="+debugImage+" node/" {
 		t.Fatalf("launched %+v", r)
 	}
 	h.keys("y")
@@ -1844,5 +1907,80 @@ func TestTrueColorTerminal(t *testing.T) {
 		if got := trueColorTerminal(env(c.kv)); got != c.want {
 			t.Errorf("trueColorTerminal(%v) = %v, want %v", c.kv, got, c.want)
 		}
+	}
+}
+
+func TestReconnectScriptRuns(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not installed")
+	}
+	dir := t.TempDir()
+	count := filepath.Join(dir, "count")
+	// A fake ssh that loses the connection twice, then ends the way a remote
+	// shell does when you type exit 0; and a sleep that returns at once.
+	fake := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake("ssh", `n=$(cat "`+count+`" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "`+count+`"
+[ "$n" -lt 3 ] && exit 255
+exit "${FINAL:-0}"
+`)
+	fake("sleep", "exit 0\n")
+	run := func(final string) (int, string) {
+		os.Remove(count)
+		script := filepath.Join(dir, "shell.sh")
+		os.WriteFile(script, []byte(reconnectScript("vm box", login{ssh: "ssh -p 2299 azureuser@127.0.0.1"})), 0o700)
+		cmd := exec.Command(bash, script)
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "FINAL="+final)
+		out, _ := cmd.CombinedOutput()
+		n, _ := os.ReadFile(count)
+		return cmd.ProcessState.ExitCode(), strings.TrimSpace(string(n)) + "\n" + string(out)
+	}
+	code, out := run("0")
+	if code != 0 || !strings.HasPrefix(out, "3\n") || strings.Count(out, "reconnecting in") != 2 {
+		t.Fatalf("two drops then exit should reconnect twice and stop with 0: code=%d\n%s", code, out)
+	}
+	code, out = run("7")
+	if code != 7 || !strings.HasPrefix(out, "3\n") {
+		t.Fatalf("the remote shell's own exit status should end the loop: code=%d\n%s", code, out)
+	}
+
+	// With a tunnel: the script starts it, waits for its port, logs in
+	// through it, and stops it on the way out.
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not installed")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	// The real sleep this time: the script waits on it for the tunnel.
+	dir2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir2, "ssh"), []byte("#!/usr/bin/env bash\n(exec 3<>/dev/tcp/127.0.0.1/"+port+") 2>/dev/null || exit 9\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir2, "tunnel.sh")
+	os.WriteFile(script, []byte(reconnectScript("vm box", login{
+		tunnel: py + " -m http.server " + port + " --bind 127.0.0.1",
+		ssh:    "ssh -p " + port + " azureuser@127.0.0.1",
+		port:   port,
+	})), 0o700)
+	cmd := exec.Command(bash, script)
+	cmd.Env = append(os.Environ(), "PATH="+dir2+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("login through the tunnel failed: %v\n%s", err, out)
+	}
+	// Stopping is a signal, so give the tunnel a moment to let go of the port.
+	for i := 0; portOpen(port); i++ {
+		if i > 20 {
+			t.Fatal("the script should stop its tunnel when it exits")
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

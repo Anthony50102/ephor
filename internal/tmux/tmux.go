@@ -294,6 +294,15 @@ func (c Client) Shells() (map[string]Shell, error) {
 	return shells, nil
 }
 
+// PanePID is the process ID of the shell running in paneID.
+func (c Client) PanePID(paneID string) (int, error) {
+	out, err := c.Run("display-message", "-p", "-t", paneID, "#{pane_pid}")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(out))
+}
+
 // TagShell marks paneID as the shell for resource id.
 func (c Client) TagShell(paneID, id string) error {
 	_, err := c.Run("set-option", "-p", "-t", paneID, shellOpt, id)

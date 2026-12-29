@@ -113,13 +113,24 @@ at an empty prompt and its pane is not docked or on your screen, so it never
 mixes with something you are typing. `:set noautoname` turns this off.
 
 Machines and clusters under **INFRASTRUCTURE** can be docked like agents.
-Highlight one and press `v` to dock a shell on it beside Ephor, logged in the
-way the agent logged in (its own `ssh`, a bastion tunnel, or `az ssh vm`); `v`
-again sends it back. `s` switches to that shell instead. Each resource gets
-one shell, kept in the background `agents` session, tagged in tmux, and
-reused, so you never stack up duplicate ssh windows. If its ssh session has
-ended, Ephor logs in again. Rows with an open shell show `● shell`, or
-`⇄ docked` while docked.
+Highlight one and press `v` to dock a shell on it beside Ephor; `v` again
+sends it back. `s` switches to that shell instead. Each resource gets one
+shell, kept in the background `agents` session and reused, so you never stack
+up duplicate ssh windows. Rows with a shell show `● shell`, or `⇄ docked`
+while docked.
+
+A machine's shell **keeps its connection** the way an agent session is kept.
+It logs in the way the agent did (its own `ssh`, a Bastion tunnel, or
+`az ssh vm`) through a small script in `~/.local/state/ephor/shells/`, with
+ssh keepalives. When the connection drops (network change, laptop sleep, or
+an expired Bastion token), it restarts the tunnel and reconnects by itself,
+backing off up to a minute between tries. Typing `exit` on the machine ends it
+for good, as does ctrl-c while it waits, and it gives up after 30 failed tries
+in a row (for example when the VM is deallocated). `s` or `v` on a shell that
+has ended starts it again in the same window. Shells are also remembered
+across reboots and tmux restarts: afterwards the row shows `◌ shell`, `R` in
+that project (or `ephor restore`) reconnects the ones whose machines are still
+running, `v` / `s` reconnect one, and `:dismiss all` forgets them.
 
 A session is **unread** (a magenta `●` and a bold title) when it finished a
 turn you have not looked at yet. Docking it, jumping to it, typing to it, or
