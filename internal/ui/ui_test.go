@@ -1984,3 +1984,37 @@ exit "${FINAL:-0}"
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+func TestScheduledVersusActive(t *testing.T) {
+	busy := session("busy", "trainer", agents.Working, time.Minute, 1)
+	idle := session("idle", "prover", agents.Working, 2*time.Minute, 2)
+	idle.Info.Scheduled, idle.Info.Idle, idle.Info.NextCheck = "every 20m", true, now.Add(7*time.Minute)
+	h := newHarness(t, []core.Session{idle, busy}, true)
+
+	if w := ansi.StringWidth(waitGlyph); w != 1 {
+		t.Fatalf("wait glyph width = %d, want 1", w)
+	}
+	h.mustSee("● 1 working", "◷ 1 scheduled", "every 20m · next in 7m")
+
+	// The busy one is listed first, and the waiting one says so plainly.
+	ss := append([]core.Session{}, h.m.sessions...)
+	core.SortSessions(ss, now)
+	if ss[0].Key != "busy" {
+		t.Fatalf("busy sessions should sort before waiting ones, got %s first", ss[0].Key)
+	}
+	h.m.focus = focusSessions
+	h.m.syncSelectionTo("idle")
+	h.mustSee("scheduled · every 20m · next in 7m")
+
+	// Summaries are told it is idle, not working.
+	h.seedProject("Harness", "idle", now)
+	in := h.m.summaryInput(h.m.st.Projects[0].ID)
+	if len(in.Sessions) != 1 || !strings.HasPrefix(in.Sessions[0].State, "idle until its next scheduled check-in") {
+		t.Fatalf("summary state = %+v", in.Sessions)
+	}
+
+	// A check-in that is overdue says so.
+	if got := core.UntilNext(now.Add(-time.Minute), now); got != "check-in due" {
+		t.Fatalf("overdue = %q", got)
+	}
+}

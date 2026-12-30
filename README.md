@@ -185,6 +185,15 @@ Colors are fixed in meaning: amber needs you, green is working, cyan is
 finished and ready for your next instruction, hollow is quiet (nothing new in a
 day). The palette is Tokyo Night Moon.
 
+A working session is either actually doing something (`● working`, in the
+middle of a turn) or only waiting (`◷ scheduled`): its turn is over and it is
+idle until its next scheduled check-in, shown as `every 15m · next in 7m`, or
+until a background command finishes. Both count as busy, so neither shows as
+follow up or unread; the header counts them separately, busy sessions list
+first, and summaries are told a waiting session is idle. `ephor list` shows
+`scheduled` (or `waiting`) in the STATE column, and `--json` adds `idle` and
+`nextCheck`.
+
 ## How it works
 
 Every 3 seconds Ephor lists tmux panes, walks each pane's process tree to

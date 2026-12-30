@@ -179,6 +179,12 @@ func readCopilotEvents(path string, info *Info) error {
 	activeSchedID := 0
 	activeSchedLabel := ""
 	firedActiveID := 0
+	// When each schedule last fired (newest first, so the first one seen),
+	// and when and how often the active one fires, to work out the next tick.
+	lastFired := map[int]time.Time{}
+	prevFired := map[int]time.Time{}
+	var activeFrom time.Time
+	var activeEvery time.Duration
 	bgDone := map[string]bool{}
 	bgActive := false
 	bgClosed := false
@@ -218,6 +224,11 @@ func readCopilotEvents(path string, info *Info) error {
 				info.noteAsk(e.Data.Content, e.Timestamp)
 				if id, ok := parseScheduledPromptID(e.Data.Content); ok {
 					schedFired[id]++
+					if _, seen := lastFired[id]; !seen {
+						lastFired[id] = e.Timestamp
+					} else if _, seen := prevFired[id]; !seen {
+						prevFired[id] = e.Timestamp
+					}
 					if !schedCancelled[id] && firedActiveID == 0 {
 						firedActiveID = id
 					}
@@ -250,6 +261,8 @@ func readCopilotEvents(path string, info *Info) error {
 				} else if activeSchedID == 0 {
 					activeSchedID = id
 					activeSchedLabel = formatScheduleInterval(e.Data.IntervalMs)
+					activeFrom = e.Timestamp
+					activeEvery = time.Duration(e.Data.IntervalMs) * time.Millisecond
 				}
 			}
 		case "session.resume", "session.shutdown":
@@ -275,13 +288,18 @@ func readCopilotEvents(path string, info *Info) error {
 				if id := e.Data.Arguments.ID; id > 0 && !schedCancelled[id] && schedFired[id] == 0 && activeSchedID == 0 {
 					activeSchedID = id
 					activeSchedLabel = formatScheduleInterval(int64(e.Data.Arguments.DelaySeconds * 1000))
+					activeFrom = e.Timestamp
+					activeEvery = time.Duration(e.Data.Arguments.DelaySeconds * float64(time.Second))
 				}
 			}
 		}
 		if !decided {
 			decided = decideCopilot(e, main, completed, info)
 		}
-		return !(decided && !workAt.IsZero() && len(info.Asks) >= maxAsks && info.Said != "" && len(info.Results) >= maxResults)
+		// Keep reading while a schedule is firing but its creation, which
+		// says how often it fires, has not been found yet.
+		looking := firedActiveID > 0 && activeSchedID == 0
+		return !(decided && !looking && !workAt.IsZero() && len(info.Asks) >= maxAsks && info.Said != "" && len(info.Results) >= maxResults)
 	})
 	if !workAt.IsZero() {
 		info.UpdatedAt = workAt
@@ -291,18 +309,33 @@ func readCopilotEvents(path string, info *Info) error {
 	if activeSchedID == 0 && firedActiveID > 0 && !schedCancelled[firedActiveID] {
 		activeSchedID = firedActiveID
 		activeSchedLabel = "scheduled"
+		// The schedule was created further back than the log is read. The
+		// gap between its last two check-ins gives the cadence.
+		last, okLast := lastFired[firedActiveID]
+		prev, okPrev := prevFired[firedActiveID]
+		if gap := last.Sub(prev).Round(time.Minute); okLast && okPrev && gap > 0 {
+			activeSchedLabel = formatScheduleInterval(gap.Milliseconds())
+			activeFrom, activeEvery = last, gap
+		}
 	}
 	if activeSchedID > 0 {
 		info.Scheduled = activeSchedLabel
 		// A session idling between scheduled check-ins is still running an
 		// autonomous loop, not finished and waiting for the user.
 		if info.State == Ready {
-			info.State = Working
+			info.State, info.Idle = Working, true
+		}
+		if activeEvery > 0 {
+			from := activeFrom
+			if t, ok := lastFired[activeSchedID]; ok && t.After(from) {
+				from = t
+			}
+			info.NextCheck = from.Add(activeEvery)
 		}
 	} else if bgActive {
 		info.Scheduled = "background"
 		if info.State == Ready {
-			info.State = Working
+			info.State, info.Idle = Working, true
 		}
 	}
 	return err

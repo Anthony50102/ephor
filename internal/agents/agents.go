@@ -53,15 +53,23 @@ type Result struct {
 
 // Info is what Ephor knows about one agent session.
 type Info struct {
-	Kind       string
-	ID         string
-	Name       string
-	Cwd        string
-	Repo       string
-	Branch     string
-	State      State
-	Reason     string // why it needs you, for example the pending question
-	Scheduled  string // active scheduled check-in cadence, e.g. "every 20m"
+	Kind      string
+	ID        string
+	Name      string
+	Cwd       string
+	Repo      string
+	Branch    string
+	State     State
+	Reason    string // why it needs you, for example the pending question
+	Scheduled string // active scheduled check-in cadence, e.g. "every 20m"
+	// Idle is true when the session's turn has finished and it is only
+	// waiting: for its next scheduled check-in, or for a background command.
+	// State stays Working because the work is not done, but nothing is
+	// happening right now.
+	Idle bool
+	// NextCheck is when the next scheduled check-in should fire, or zero
+	// when it is not known.
+	NextCheck  time.Time
 	Ask        string // latest instruction typed by the user
 	AskAt      time.Time
 	Results    []Result // newest first

@@ -3,6 +3,7 @@
 package core
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -67,6 +68,32 @@ func (s Session) State(now time.Time) agents.State {
 		return agents.Quiet
 	}
 	return st
+}
+
+// Waiting reports whether the session counts as working but is only idling:
+// its turn is over and it is waiting for its next scheduled check-in or for
+// a background command, so nothing is happening right now.
+func (s Session) Waiting(now time.Time) bool {
+	return s.Info.Idle && s.State(now) == agents.Working
+}
+
+// UntilNext describes when a waiting session's next scheduled check-in is
+// due, e.g. "next in 7m", or "" when it is not known.
+func UntilNext(next, now time.Time) string {
+	if next.IsZero() {
+		return ""
+	}
+	d := next.Sub(now)
+	switch {
+	case d <= 0:
+		return "check-in due"
+	case d < time.Minute:
+		return "next in <1m"
+	case d < time.Hour:
+		return fmt.Sprintf("next in %dm", int(d.Minutes()+0.5))
+	default:
+		return fmt.Sprintf("next in %dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+	}
 }
 
 // ApplyHolds attaches active user holds to sessions. A hold automatically
@@ -223,7 +250,8 @@ func ClaudeProcFor(table procs.Table, pid int, reg map[int]agents.ClaudeProc) (a
 type Rollup struct {
 	State     agents.State
 	NeedsYou  int
-	Working   int
+	Working   int // actually doing something right now
+	Waiting   int // working, but idle until a scheduled check-in or background command
 	Ready     int
 	OnHold    int
 	Offline   int
@@ -241,7 +269,11 @@ func Roll(ss []Session, now time.Time) Rollup {
 		case agents.NeedsYou:
 			r.NeedsYou++
 		case agents.Working:
-			r.Working++
+			if s.Info.Idle {
+				r.Waiting++
+			} else {
+				r.Working++
+			}
 		case agents.Ready:
 			r.Ready++
 		case agents.OnHold:
@@ -268,6 +300,10 @@ func SortSessions(ss []Session, now time.Time) {
 		a, b := ss[i].State(now), ss[j].State(now)
 		if a != b {
 			return a > b
+		}
+		// Among working sessions, the ones doing something come first.
+		if wi, wj := ss[i].Waiting(now), ss[j].Waiting(now); wi != wj {
+			return wj
 		}
 		return ss[i].Info.UpdatedAt.After(ss[j].Info.UpdatedAt)
 	})

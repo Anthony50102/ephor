@@ -381,6 +381,9 @@ func (m Model) viewHeader(w int) string {
 	} else {
 		parts = append(parts, sSubtle.Render("○ 0 working"))
 	}
+	if r.Waiting > 0 {
+		parts = append(parts, sGreen.Render(waitGlyph)+sMuted.Render(fmt.Sprintf(" %d scheduled", r.Waiting)))
+	}
 	if r.Ready > 0 {
 		parts = append(parts, sCyan.Render("✓")+sMuted.Render(fmt.Sprintf(" %d follow up", r.Ready)))
 	} else {
@@ -697,7 +700,7 @@ func (m Model) buildSide(w, h int) ([]string, []int) {
 			} else if r.Total > 0 {
 				right = sSubtle.Render(fmt.Sprint(r.Total))
 			}
-			add(i, dot(r.State), sBold.Render(p.Name), right)
+			add(i, rollDot(r), sBold.Render(p.Name), right)
 		case sideThread:
 			p := m.st.Project(it.pid)
 			t := p.Thread(it.tid)
@@ -714,7 +717,7 @@ func (m Model) buildSide(w, h int) ([]string, []int) {
 			} else if r.Total > 0 {
 				right = sSubtle.Render(fmt.Sprint(r.Total))
 			}
-			add(i, sLine.Render(branch)+" "+dot(r.State), sMuted.Render(t.Name), right)
+			add(i, sLine.Render(branch)+" "+rollDot(r), sMuted.Render(t.Name), right)
 		}
 	}
 	push("", -1)
@@ -818,7 +821,7 @@ func (m Model) viewOverview(w int) page {
 		keepReady = 8
 		readyW = proseWidth(in - 2)
 	}
-	var moving, ready, readOld, offline []string
+	var moving, movingIdle, ready, readOld, offline []string
 	offlineActive, offlineHeld, unreadN := 0, 0, 0
 	for _, s := range sorted {
 		name := m.where(s) + sBold.Render(s.Title())
@@ -826,12 +829,19 @@ func (m Model) viewOverview(w int) page {
 		switch s.State(now) {
 		case agents.Working:
 			right := age
-			if s.Info.Scheduled != "" {
-				right = sSubtle.Render(s.Info.Scheduled+" · ") + age
+			if n := schedNote(s, now); n != "" {
+				right = sSubtle.Render(n+" · ") + age
 			}
-			moving = append(moving, spread(name, right, in))
+			rows := &moving
+			line := spread(name, right, in)
+			if s.Waiting(now) {
+				// Idle until a check-in: listed after the busy ones, quieter.
+				rows = &movingIdle
+				line = spread(sGreen.Render(waitGlyph)+" "+m.where(s)+sText.Render(s.Title()), right, in)
+			}
+			*rows = append(*rows, line)
 			if d := cleanProse(m.doing(s)); d != "" {
-				moving = append(moving, clamp(indent(wrap(sMuted.Render(d), movingW), 2), keep, in)...)
+				*rows = append(*rows, clamp(indent(wrap(sMuted.Render(d), movingW), 2), keep, in)...)
 			}
 		case agents.Ready:
 			// Unread sessions lead the card with a marker; ones you have
@@ -867,6 +877,7 @@ func (m Model) viewOverview(w int) page {
 			offline = append(offline, spread(left, age, in))
 		}
 	}
+	moving = append(moving, movingIdle...)
 	if moving != nil {
 		cue := ""
 		if m.open("ov:moving") {
@@ -943,8 +954,8 @@ func (m Model) viewOverview(w int) page {
 		pg.add("", sMuted.Render("No projects yet. Press ")+sKey.Render("n")+sMuted.Render(" to create one, then move sessions into it with ")+sKey.Render("m")+sMuted.Render("."))
 	}
 	for _, c := range cards {
-		head := dot(c.r.State) + " " + sBold.Render(c.p.Name)
-		meta := stateWord(c.r.State)
+		head := rollDot(c.r) + " " + sBold.Render(c.p.Name)
+		meta := rollWord(c.r)
 		switch {
 		case c.r.Total > 0 && c.r.Offline == c.r.Total:
 			meta += sSubtle.Render(" · " + plural(c.r.Offline, "saved session") + " · " + core.Ago(c.r.UpdatedAt, now))
@@ -1006,6 +1017,9 @@ func (m Model) triage(r core.Rollup) string {
 	if r.Working > 0 {
 		working = sGreen.Render(fmt.Sprintf("● %d working", r.Working))
 	}
+	if r.Waiting > 0 {
+		working += "   " + sGreen.Render(waitGlyph) + sMuted.Render(fmt.Sprintf(" %d scheduled", r.Waiting))
+	}
 	ready := sSubtle.Render("✓ 0 follow up")
 	if r.Ready > 0 {
 		ready = sCyan.Render(fmt.Sprintf("✓ %d follow up", r.Ready))
@@ -1014,7 +1028,7 @@ func (m Model) triage(r core.Rollup) string {
 	if r.OnHold > 0 {
 		parts = append(parts, sMuted.Render(fmt.Sprintf("‖ %d on hold", r.OnHold)))
 	}
-	quietN := r.Total - r.NeedsYou - r.Working - r.Ready - r.OnHold - r.Offline
+	quietN := r.Total - r.NeedsYou - r.Working - r.Waiting - r.Ready - r.OnHold - r.Offline
 	parts = append(parts, sSubtle.Render(fmt.Sprintf("○ %d quiet", quietN)))
 	if r.Offline > 0 {
 		parts = append(parts, sSubtle.Render(fmt.Sprintf("◌ %d offline", r.Offline)))
@@ -1119,11 +1133,11 @@ func (m Model) viewInbox(w int) page {
 	for _, s := range ss {
 		pg.add("")
 		var lines []string
-		title := dot(s.State(now)) + " " + sBold.Render(s.Title())
+		title := sessDot(s, now) + " " + sBold.Render(s.Title())
 		if s.Key == sel.Key {
 			title = sBlue.Render("▸ ") + title
 		}
-		lines = append(lines, spread(title, stateWord(s.State(now))+sSubtle.Render(" · "+core.Ago(s.Info.UpdatedAt, now)), w))
+		lines = append(lines, spread(title, sessWord(s, now)+sSubtle.Render(" · "+core.Ago(s.Info.UpdatedAt, now)), w))
 		loc := s.Pane.Target()
 		if s.Offline {
 			loc = "saved · enter/v resume · d dismiss"
@@ -1158,7 +1172,7 @@ func (m Model) viewProject(w int, sc sideItem) page {
 	}
 	meta := sSubtle.Render("no live sessions")
 	if r.Total > 0 {
-		meta = stateWord(r.State) + sSubtle.Render(" · updated "+core.Ago(r.UpdatedAt, now))
+		meta = rollWord(r) + sSubtle.Render(" · updated "+core.Ago(r.UpdatedAt, now))
 	}
 	lines := []string{"", sSubtle.Render(kicker), spread(sBold.Render(title), meta, w)}
 	sum, hasSum := m.summaryFor(p.ID)
@@ -1279,7 +1293,7 @@ func (m Model) happeningCard(w int, pid string, threadOnly bool, ss []core.Sessi
 				if st == agents.OnHold || st == agents.Quiet || st == agents.Ended || st == agents.Offline || st == agents.Unknown {
 					continue
 				}
-				body = append(body, spread(dot(st)+" "+sBold.Render(trunc(s.Title(), in-12)), sSubtle.Render(core.Ago(s.Info.UpdatedAt, now)), in))
+				body = append(body, spread(sessDot(s, now)+" "+sBold.Render(trunc(s.Title(), in-12)), sSubtle.Render(core.Ago(s.Info.UpdatedAt, now)), in))
 				if d := cleanProse(m.status1(s)); d != "" {
 					body = append(body, indent(wrap(sText.Render(d), proseWidth(in-2)), 2)...)
 				}
@@ -1298,10 +1312,10 @@ func (m Model) happeningCard(w int, pid string, threadOnly bool, ss []core.Sessi
 				continue
 			}
 			right := sSubtle.Render(core.Ago(s.Info.UpdatedAt, now))
-			if st == agents.Working && s.Info.Scheduled != "" {
-				right = sSubtle.Render(s.Info.Scheduled+" · ") + right
+			if n := schedNote(s, now); st == agents.Working && n != "" {
+				right = sSubtle.Render(n+" · ") + right
 			}
-			lines = append(lines, spread(dot(st)+" "+sBold.Render(s.Title()), right, in))
+			lines = append(lines, spread(sessDot(s, now)+" "+sBold.Render(s.Title()), right, in))
 			d := cleanProse(m.status1(s))
 			if d == "" {
 				d = cleanProse(m.doing(s))
@@ -1379,10 +1393,10 @@ func (m Model) happeningCard(w int, pid string, threadOnly bool, ss []core.Sessi
 func (m Model) workInMotion(w int, p *store.Project, sc sideItem, ss []core.Session) ([]string, []cardRef) {
 	now := m.opt.Now()
 	type item struct {
-		title, meta, status, needs string
-		state                      agents.State
-		ref                        cardRef
-		sess                       *core.Session
+		title, meta, status, needs, glyph string
+		state                             agents.State
+		ref                               cardRef
+		sess                              *core.Session
 	}
 	var items []item
 	threads := sc.kind == sideProject && len(p.Threads) > 0
@@ -1397,7 +1411,7 @@ func (m Model) workInMotion(w int, p *store.Project, sc sideItem, ss []core.Sess
 					meta = fmt.Sprintf("%d · %s", tr.Total, meta)
 				}
 			}
-			it := item{title: t.Name, meta: meta, state: tr.State, ref: cardRef{id: "thread:" + t.ID, kind: cardThread, pid: p.ID, tid: t.ID}}
+			it := item{title: t.Name, meta: meta, state: tr.State, glyph: rollDot(tr), ref: cardRef{id: "thread:" + t.ID, kind: cardThread, pid: p.ID, tid: t.ID}}
 			core.SortSessions(ts, now)
 			if tr.State == agents.OnHold {
 				if note := holdNoteFor(ts, now); note != "" {
@@ -1431,10 +1445,10 @@ func (m Model) workInMotion(w int, p *store.Project, sc sideItem, ss []core.Sess
 			}
 			sCopy := s
 			meta := core.Ago(s.Info.UpdatedAt, now)
-			if s.Info.Scheduled != "" && st == agents.Working {
-				meta = s.Info.Scheduled + " · " + meta
+			if n := schedNote(s, now); n != "" && st == agents.Working {
+				meta = n + " · " + meta
 			}
-			it := item{title: s.Title(), meta: meta, state: st, status: m.status1(s), ref: cardRef{id: "sess:" + s.Key, kind: cardSession, key: s.Key}, sess: &sCopy}
+			it := item{title: s.Title(), meta: meta, state: st, glyph: sessDot(s, now), status: m.status1(s), ref: cardRef{id: "sess:" + s.Key, kind: cardSession, key: s.Key}, sess: &sCopy}
 			if st == agents.NeedsYou {
 				it.needs = s.Info.Reason
 			}
@@ -1465,7 +1479,11 @@ func (m Model) workInMotion(w int, p *store.Project, sc sideItem, ss []core.Sess
 		if it.meta != "" {
 			meta = sSubtle.Render(it.meta)
 		}
-		head := spread(dot(it.state)+" "+sBold.Render(trunc(it.title, in-3-lipgloss.Width(meta))), meta, in)
+		glyph := it.glyph
+		if glyph == "" {
+			glyph = dot(it.state)
+		}
+		head := spread(glyph+" "+sBold.Render(trunc(it.title, in-3-lipgloss.Width(meta))), meta, in)
 		body := []string{head}
 		if it.status != "" {
 			body = append(body, clamp(wrap(sText.Render(cleanProse(it.status)), proseWidth(in)), keep, in)...)
@@ -1622,11 +1640,8 @@ func (m Model) buildSessionRows(w, maxRows int) ([]string, int, []int) {
 			titleStyle = sBold
 		}
 		// Put the status dot beside the title so status and name scan in one fixation.
-		one := spread(dot(st)+" "+titleStyle.Render(trunc(s.Title(), inner-4-lipgloss.Width(right))), right, inner)
-		stWord := stateWord(st)
-		if st == agents.Working && s.Info.Scheduled != "" {
-			stWord += sSubtle.Render(" · " + s.Info.Scheduled)
-		}
+		one := spread(sessDot(s, now)+" "+titleStyle.Render(trunc(s.Title(), inner-4-lipgloss.Width(right))), right, inner)
+		stWord := sessWord(s, now)
 		meta := stWord + sSubtle.Render(" · "+agentName(s.Kind)+" · "+s.Pane.Target())
 		if s.Offline {
 			switch {
@@ -1737,10 +1752,7 @@ func (m Model) detailFor(s core.Session, w int, full bool) []string {
 		clamp = func(l []string, _ int, _ int) []string { return l }
 		cloudMax = 1 << 20
 	}
-	stWord := stateWord(st)
-	if st == agents.Working && s.Info.Scheduled != "" {
-		stWord += sSubtle.Render(" · " + s.Info.Scheduled)
-	}
+	stWord := sessWord(s, now)
 	updatedLabel := "updated " + core.Ago(s.Info.UpdatedAt, now)
 	if s.Offline {
 		updatedLabel = "saved " + core.Ago(s.Info.UpdatedAt, now)
@@ -1855,7 +1867,7 @@ func (m Model) viewHelp(w int) []string {
 		{"ACT", [][2]string{{"enter", "jump to the session's tmux window (or resume an offline session)"}, {"i", "type to the session without leaving"}, {"v / V", "dock the session beside Ephor (or resume & dock offline) / undock from anywhere"}, {"R", "restore offline sessions from the previous tmux server (skips on hold)"}, {"U", "mark the session, thread, or project read without opening it"}, {"x / X", "hold or resume finished work / hold with a reason note (auto-wakes on activity)"}, {"p / P", "park this session / all agent windows in the background agents session"}, {"o", "start Copilot in this project or thread (opens in agents)"}, {"y", "copy how to reach the highlighted machine or cluster"}, {"s", "go to the shell on the highlighted machine or cluster (opens one in agents if needed)"}, {"v (on a machine)", "dock that shell beside Ephor; v again sends it back (it reconnects by itself and comes back after reboots)"}, {"m", "move the session to a project"}, {"a", "accept the suggested project"}, {"/", "filter sessions; esc clears"}, {"space space", "find any session"}, {"u", "refresh now (also every 3s)"}}},
 		{"PROJECTS", [][2]string{{"n", "new project"}, {"t", "new thread in this project"}, {"e", "describe what the project is for"}, {"r", "rename project or thread"}, {"d", "delete project or thread (or dismiss an offline session)"}}},
 		{"COMMANDS", [][2]string{{"space", "menu of actions (which-key)"}, {":q", "quit (also q)"}, {":new name", "new project"}, {":zen", "toggle zen overlay drawer layout (automatic on narrow screens)"}, {":read [all]", "mark the selection (or everything) read"}, {":restore [all]", "restore offline sessions and machine shells (all includes held sessions)"}, {":reopen [name]", "bring back closed assigned sessions as offline so you can resume them"}, {":dismiss [all]", "dismiss one or all offline sessions in this scope"}, {":hold [note]", "put the selected session, thread, or project on hold"}, {":resume", "clear hold on the selected session, thread, or project"}, {":rnu / :nornu", "toggle or hide relative line numbers (also :set rnu / :set rnu!)"}, {":set noautoname", "stop naming sessions and windows after their project (:set autoname resumes)"}, {":undock", "send the docked session back to its window"}, {":park / :park-all", "move one / all agent windows to the agents tmux session"}, {":help", "this screen"}}},
-		{"COLORS", [][2]string{{sAmber.Render("●"), "needs you: a question or approval is waiting"}, {sGreen.Render("●"), "working"}, {sCyan.Render("✓"), "follow up: active work that finished a turn and needs you"}, {sMuted.Render("‖"), "on hold: parked for later or blocked (auto-wakes when it runs again)"}, {sSubtle.Render("○"), "quiet: nothing new in a week"}, {sSubtle.Render("◌"), "offline: saved from the previous tmux session; enter/v/R restores"}, {sMagenta.Render("●") + " unread", "finished a turn you have not looked at (dock, enter, i, or the pane on screen reads it)"}, {sNewTag.Render("new"), "finished since you last opened the project"}}},
+		{"COLORS", [][2]string{{sAmber.Render("●"), "needs you: a question or approval is waiting"}, {sGreen.Render("●"), "working: in the middle of a turn, actually doing things"}, {sGreen.Render(waitGlyph), "scheduled: idle until its next scheduled check-in (shows when it is due), or waiting on a background command"}, {sCyan.Render("✓"), "follow up: active work that finished a turn and needs you"}, {sMuted.Render("‖"), "on hold: parked for later or blocked (auto-wakes when it runs again)"}, {sSubtle.Render("○"), "quiet: nothing new in a week"}, {sSubtle.Render("◌"), "offline: saved from the previous tmux session; enter/v/R restores"}, {sMagenta.Render("●") + " unread", "finished a turn you have not looked at (dock, enter, i, or the pane on screen reads it)"}, {sNewTag.Render("new"), "finished since you last opened the project"}}},
 	}
 	lines := []string{"", sKicker.Render("HELP"), sTitle.Render("Keys"), ""}
 	const kw = 18

@@ -290,6 +290,20 @@ func TestCopilotScheduledPrompts(t *testing.T) {
 	if active.State != Working || active.Scheduled != "every 20m" {
 		t.Fatalf("active schedule: state=%v scheduled=%q; want working / every 20m", active.State, active.Scheduled)
 	}
+	// Between check-ins it is idle, and the next one is 20m after the last.
+	if !active.Idle || !active.NextCheck.Equal(time.Date(2026, 11, 24, 18, 41, 0, 0, time.UTC)) {
+		t.Fatalf("active schedule between ticks: idle=%v next=%v; want idle, 18:41", active.Idle, active.NextCheck)
+	}
+
+	// Mid-turn on a scheduled tick, it is actually doing things.
+	busy := write(t, "busy",
+		`{"type":"session.schedule_created","timestamp":"2026-11-24T18:01:00Z","data":{"id":47,"intervalMs":1200000,"prompt":"check prover"}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-11-24T18:21:00Z","data":{"content":"[Scheduled prompt #47]\ncheck prover"}}`+"\n"+
+			`{"type":"assistant.turn_start","timestamp":"2026-11-24T18:21:01Z","data":{"turnId":"1"}}`+"\n",
+	)
+	if busy.State != Working || busy.Idle || busy.Scheduled != "every 20m" {
+		t.Fatalf("mid-turn on a tick: state=%v idle=%v scheduled=%q; want working, not idle", busy.State, busy.Idle, busy.Scheduled)
+	}
 
 	// Cancelled schedule lets the session settle back to Ready.
 	cancelled := write(t, "cancelled",
@@ -335,6 +349,16 @@ func TestCopilotScheduledPrompts(t *testing.T) {
 	if scrolled.State != Working || scrolled.Scheduled != "scheduled" {
 		t.Fatalf("scrolled schedule: state=%v scheduled=%q; want working / scheduled", scrolled.State, scrolled.Scheduled)
 	}
+	// With two check-ins in view, the cadence comes from the gap between them.
+	spaced := write(t, "spaced",
+		`{"type":"user.message","timestamp":"2026-11-24T18:00:20Z","data":{"content":"[Scheduled prompt #88]\ncheck training"}}`+"\n"+
+			`{"type":"assistant.turn_end","timestamp":"2026-11-24T18:00:40Z","data":{"turnId":"8"}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-11-24T18:15:36Z","data":{"content":"[Scheduled prompt #88]\ncheck training"}}`+"\n"+
+			`{"type":"assistant.turn_end","timestamp":"2026-11-24T18:15:50Z","data":{"turnId":"9"}}`+"\n",
+	)
+	if spaced.Scheduled != "every 15m" || !spaced.Idle || !spaced.NextCheck.Equal(time.Date(2026, 11, 24, 18, 30, 36, 0, time.UTC)) {
+		t.Fatalf("cadence from gaps: scheduled=%q idle=%v next=%v", spaced.Scheduled, spaced.Idle, spaced.NextCheck)
+	}
 
 	// Self-paced wakeup re-arm keeps the session Working until it fires or is cancelled.
 	wakeup := write(t, "wakeup",
@@ -343,6 +367,9 @@ func TestCopilotScheduledPrompts(t *testing.T) {
 	)
 	if wakeup.State != Working || wakeup.Scheduled != "every 30m" {
 		t.Fatalf("self-paced wakeup: state=%v scheduled=%q; want working / every 30m", wakeup.State, wakeup.Scheduled)
+	}
+	if !wakeup.Idle || !wakeup.NextCheck.Equal(time.Date(2026, 11, 24, 18, 30, 0, 0, time.UTC)) {
+		t.Fatalf("self-paced wakeup: idle=%v next=%v; want idle, 18:30", wakeup.Idle, wakeup.NextCheck)
 	}
 }
 

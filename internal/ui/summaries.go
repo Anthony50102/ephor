@@ -75,7 +75,16 @@ func (m Model) summaryInput(pid string) summary.Input {
 			}
 		}
 		state := stateName(s.State(now))
-		if s.State(now) == agents.Working && s.Info.Scheduled != "" {
+		if s.Waiting(now) {
+			// Not doing anything right now, so the summary should not say
+			// it is actively working.
+			state = "idle until its next scheduled check-in, not doing anything right now"
+			if s.Info.Scheduled == "background" {
+				state = "idle, waiting for a background command to finish"
+			} else if n := schedNote(s, now); n != "" {
+				state += " (" + n + ")"
+			}
+		} else if s.State(now) == agents.Working && s.Info.Scheduled != "" {
 			if s.Info.Scheduled == "background" {
 				state = "working (waiting on background command)"
 			} else {

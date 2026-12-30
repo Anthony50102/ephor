@@ -163,6 +163,8 @@ func list(src core.Sources, st *store.State, snapPath string, jsonOut bool) erro
 			State      string    `json:"state"`
 			Offline    bool      `json:"offline,omitempty"`
 			Unread     bool      `json:"unread,omitempty"`
+			Idle       bool      `json:"idle,omitempty"`
+			NextCheck  time.Time `json:"nextCheck,omitzero"`
 			Scheduled  string    `json:"scheduled,omitempty"`
 			HoldReason string    `json:"holdReason,omitempty"`
 			Reason     string    `json:"reason,omitempty"`
@@ -178,7 +180,7 @@ func list(src core.Sources, st *store.State, snapPath string, jsonOut bool) erro
 			if s.Offline {
 				target = ""
 			}
-			rows = append(rows, row{s.Key, s.Kind, s.Title(), target, s.State(now).String(), s.Offline, !st.UnreadSince.IsZero() && core.Unread(s, st.SeenAt(s.Key), now),
+			rows = append(rows, row{s.Key, s.Kind, s.Title(), target, stateLabel(s, now), s.Offline, !st.UnreadSince.IsZero() && core.Unread(s, st.SeenAt(s.Key), now), s.Waiting(now), s.Info.NextCheck,
 				s.Info.Scheduled, s.HoldReason, s.Info.Reason, s.Info.Ask, p, t, s.Info.UpdatedAt})
 		}
 		enc := json.NewEncoder(os.Stdout)
@@ -196,7 +198,7 @@ func list(src core.Sources, st *store.State, snapPath string, jsonOut bool) erro
 		if s.Offline {
 			target = "(saved)"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.State(now), core.Ago(s.Info.UpdatedAt, now), target, s.Kind, s.Title(), p)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", stateLabel(s, now), core.Ago(s.Info.UpdatedAt, now), target, s.Kind, s.Title(), p)
 	}
 	return w.Flush()
 }
@@ -606,4 +608,17 @@ func projectByID(st *store.State, pid string) string {
 		return p.Name
 	}
 	return "-"
+}
+
+// stateLabel is a session's state for list output, telling sessions that
+// are only waiting for a scheduled check-in or a background command apart
+// from ones actually working.
+func stateLabel(s core.Session, now time.Time) string {
+	if s.Waiting(now) {
+		if s.Info.Scheduled == "background" {
+			return "waiting"
+		}
+		return "scheduled"
+	}
+	return s.State(now).String()
 }
