@@ -217,11 +217,18 @@ func list(src core.Sources, st *store.State, snapPath string, jsonOut bool) erro
 func listFull(src core.Sources, st *store.State, snapPath string) error {
 	now := time.Now()
 	ss, err := core.DiscoverWithSnapshot(src, snapPath, now, st.Assigned)
-	if err != nil {
+	if err != nil && !noTmuxServer(err) {
 		return err
 	}
 	host, _ := os.Hostname()
 	return remote.Encode(os.Stdout, host, ss)
+}
+
+// noTmuxServer reports whether err only means tmux is not running, which
+// for listing means there are no sessions.
+func noTmuxServer(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to")
 }
 
 func restoreCLI(src core.Sources, st *store.State, snapPath string, args []string) error {
