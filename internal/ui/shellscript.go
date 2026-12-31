@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Anthony50102/ephor/internal/cloud"
+	"github.com/Anthony50102/ephor/internal/remote"
 )
 
 // A machine's shell runs a small bash script instead of a one-shot ssh, so
@@ -92,6 +93,9 @@ func reconnectScript(title string, l login) string {
 	if l.ctl != "" && !strings.Contains(ssh, "ControlPath") {
 		ssh = withSSHOpts(ssh, muxOpts)
 	}
+	if l.remote != "" {
+		ssh = withSSHOpts(ssh, "-t") + " " + shellQuote(l.remote)
+	}
 	return `#!/usr/bin/env bash
 # Written by ephor: keeps a shell open on ` + oneLine(title) + ` and reconnects when the
 # connection drops. Type exit on the machine to stop; ctrl-c stops it while it
@@ -168,6 +172,7 @@ func (m Model) writeShellScript(r cloud.Row, l login) (string, error) {
 	}
 	path := scriptPath(m.opt.ShellDir, shellTitle(r), shellKey(r))
 	l.ctl = ctlPath(m.opt.ShellDir, shellKey(r))
+	l.remote = remote.ShellCommand
 	if err := os.WriteFile(path, []byte(reconnectScript(shellTitle(r), l)), 0o700); err != nil {
 		return "", err
 	}

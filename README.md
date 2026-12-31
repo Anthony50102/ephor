@@ -119,6 +119,12 @@ shell, kept in the background `agents` session and reused, so you never stack
 up duplicate ssh windows. Rows with a shell show `● shell`, or `⇄ docked`
 while docked.
 
+A machine's shell opens in a tmux session named `ephor` on the machine (a
+plain login shell if it has no tmux), shared by every shell Ephor opens
+there. Anything you start in it, such as Claude Code, keeps running when the
+connection drops, and the shell comes back to it. Press the tmux prefix twice
+to reach the machine's tmux.
+
 A machine's shell **keeps its connection** the way an agent session is kept.
 It logs in the way the agent did (its own `ssh`, a Bastion tunnel, or
 `az ssh vm`) through a small script in `~/.local/state/ephor/shells/`, with
@@ -139,7 +145,8 @@ login is an ssh connection master with a control socket next to its script).
 They appear in the project and thread you opened the machine's shell from,
 labelled `<machine> · <session:window>`, with the same states, unread marks,
 holds, and summaries as local sessions; `m` moves one elsewhere. `enter`
-opens a window attached to the session in the machine's tmux, `v` docks it,
+opens a window on the session in the machine's tmux (its own view, so the
+machine shell keeps showing what it was), `v` docks it,
 and `i` types to it without leaving Ephor. In an attached window, press the
 tmux prefix twice to reach the machine's tmux. The machine's row shows how
 many agents it has, or why it could not list them. Ephor never logs in or

@@ -51,10 +51,14 @@ type Session struct {
 // Encode writes the live sessions in ss as a Listing.
 func Encode(w io.Writer, host string, ss []core.Session) error {
 	l := Listing{Host: host, Sessions: []Session{}}
+	seen := map[string]bool{}
 	for _, s := range ss {
-		if s.Offline || s.Remote != nil || s.Pane.PaneID == "" {
+		// A pane shows up once per session in a group, such as the views
+		// AttachCommand opens; list it once.
+		if s.Offline || s.Remote != nil || s.Pane.PaneID == "" || seen[s.Pane.PaneID] {
 			continue
 		}
+		seen[s.Pane.PaneID] = true
 		info := s.Info
 		info.Log = "" // a path on this machine; useless elsewhere
 		l.Sessions = append(l.Sessions, Session{Key: s.Key, Kind: s.Kind, Pane: s.Pane.PaneID,
@@ -229,7 +233,22 @@ func Tmux(ctx context.Context, run Runner, ctl string) tmux.Client {
 
 // AttachCommand is the remote command that shows pane on the machine. The
 // caller must have checked pane with ValidPane.
-func AttachCommand(pane string) string { return "tmux attach-session -t " + pane }
+//
+// It opens a view grouped with the pane's tmux session rather than
+// attaching to the session itself: clients of one session share its current
+// window, so attaching directly would also switch the window your machine
+// shell is showing. The view is destroyed when its client goes away.
+func AttachCommand(pane string) string {
+	return `s=$(tmux display-message -p -t ` + pane + ` "#{session_name}") && ` +
+		`w=$(tmux display-message -p -t ` + pane + ` "#{window_id}") && ` +
+		`exec tmux new-session -t "$s" \; set-option destroy-unattached on \; select-window -t "$w" \; select-pane -t ` + pane
+}
+
+// ShellCommand is what a machine shell runs on the machine: a tmux session
+// shared by every shell Ephor opens there, so whatever you start in it keeps
+// running when the connection drops and Ephor can find it. Without tmux it
+// falls back to a login shell.
+const ShellCommand = `command -v tmux >/dev/null 2>&1 && exec tmux new-session -A -s ephor || exec "$SHELL" -l`
 
 // Quote single-quotes s for a POSIX shell.
 func Quote(s string) string {

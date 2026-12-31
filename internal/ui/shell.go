@@ -181,7 +181,7 @@ func (m *Model) dockShell(r cloud.Row) {
 		m.setErr(fmt.Errorf("shell on %s: %w", r.Name, err))
 		return
 	}
-	m.setStatus("Docked a shell on " + r.Name + ". v sends it back, V undocks from anywhere.")
+	m.setStatus("Docked a shell on " + r.Name + " (tmux session ephor there; press the prefix twice for its tmux). v sends it back, V undocks from anywhere.")
 }
 
 // goToShell is s: switch to r's shell, opening one if needed.

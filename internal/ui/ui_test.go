@@ -796,7 +796,7 @@ func TestInfraCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`login() { ssh -o ControlMaster=auto -o "ControlPath=$ctl" -o ControlPersist=2m -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o ConnectTimeout=20 -p 2299 azureuser@127.0.0.1; }`,
+		`login() { ssh -t -o ControlMaster=auto -o "ControlPath=$ctl" -o ControlPersist=2m -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o ConnectTimeout=20 -p 2299 azureuser@127.0.0.1 'command -v tmux >/dev/null 2>&1 && exec tmux new-session -A -s ephor || exec "$SHELL" -l'; }`,
 		"tunnel() { " + tunnel + " >/dev/null 2>&1; }",
 		"port='2299'",
 		`lost() { [ "$1" -eq 255 ]; }`,
@@ -2118,7 +2118,7 @@ func TestRemoteSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := string(body)
-	for _, want := range []string{"ControlPath=" + ctl, "ProxyCommand=false", "tmux attach-session -t %4"} {
+	for _, want := range []string{"ControlPath=" + ctl, "ProxyCommand=false", "-t %4", "new-session -t", "destroy-unattached on"} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("attach script is missing %q:\n%s", want, script)
 		}
@@ -2191,7 +2191,7 @@ func TestShellScriptSharesItsConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := filepath.Join(dir, "shell.sh")
-	os.WriteFile(script, []byte(reconnectScript("vm box", login{ssh: "ssh -i k azureuser@10.0.0.4", ctl: ctl})), 0o700)
+	os.WriteFile(script, []byte(reconnectScript("vm box", login{ssh: "ssh -i k azureuser@10.0.0.4", ctl: ctl, remote: "tmux new-session -A -s ephor"})), 0o700)
 	cmd := exec.Command(bash, script)
 	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -2202,7 +2202,7 @@ func TestShellScriptSharesItsConnection(t *testing.T) {
 	if len(lines) != 3 || !strings.Contains(lines[0], "-O check") || !strings.Contains(lines[2], "-O exit") {
 		t.Fatalf("want check, login, then stop the master; got %q", lines)
 	}
-	for _, want := range []string{"ControlMaster=auto", "ControlPath=" + ctl, "ControlPersist=", "azureuser@10.0.0.4"} {
+	for _, want := range []string{"-t ", "ControlMaster=auto", "ControlPath=" + ctl, "ControlPersist=", "azureuser@10.0.0.4 tmux new-session -A -s ephor"} {
 		if !strings.Contains(lines[1], want) {
 			t.Fatalf("login %q is missing %s", lines[1], want)
 		}

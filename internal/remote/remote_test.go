@@ -110,3 +110,21 @@ func TestValidPane(t *testing.T) {
 		}
 	}
 }
+
+func TestEncodeListsAPaneOnce(t *testing.T) {
+	// A grouped view lists the same pane under a second session.
+	base := core.Session{Key: "k1", Kind: "claude", Pane: tmux.Pane{SessionName: "ephor", WindowIndex: 1, PaneID: "%3"}}
+	view := base
+	view.Pane.SessionName = "ephor-1"
+	var buf bytes.Buffer
+	if err := Encode(&buf, "vm", []core.Session{base, view}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Decode(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Sessions) != 1 || l.Sessions[0].Where != "ephor:1 " {
+		t.Fatalf("want the pane once, from its own session: %+v", l.Sessions)
+	}
+}

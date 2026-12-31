@@ -192,6 +192,7 @@ type login struct {
 	port        string // local end of the tunnel
 	guess       bool   // no agent logged in this way
 	ctl         string // control socket to share the connection through, or ""
+	remote      string // command to run on the machine instead of a login shell
 }
 
 func (l login) line(portOpen bool) string {
