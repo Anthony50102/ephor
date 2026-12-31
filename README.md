@@ -132,6 +132,24 @@ across reboots and tmux restarts: afterwards the row shows `◌ shell`, `R` in
 that project (or `ephor restore`) reconnects the ones whose machines are still
 running, `v` / `s` reconnect one, and `:dismiss all` forgets them.
 
+**Agents on a machine show up beside your local ones.** While a machine's
+shell is connected, Ephor asks the machine's own `ephor list --full` for its
+sessions every 10 seconds, through the shell's ssh connection (the shell's
+login is an ssh connection master with a control socket next to its script).
+They appear in the project and thread you opened the machine's shell from,
+labelled `<machine> · <session:window>`, with the same states, unread marks,
+holds, and summaries as local sessions; `m` moves one elsewhere. `enter`
+opens a window attached to the session in the machine's tmux, `v` docks it,
+and `i` types to it without leaving Ephor. In an attached window, press the
+tmux prefix twice to reach the machine's tmux. The machine's row shows how
+many agents it has, or why it could not list them. Ephor never logs in or
+starts a tunnel to do this: with the shell closed there is no polling, and an
+attached window waits for the shell to reconnect. Text from the machine is
+treated as untrusted: control characters are stripped and pane IDs checked
+before use. The machine needs this version of `ephor` installed (the ring0
+`push-dev-config.sh` copies it), and a shell opened by an older Ephor needs to
+be started again (type `exit` in it, then `s` or `v`) to share its connection.
+
 A session is **unread** (a magenta `●` and a bold title) when it finished a
 turn you have not looked at yet. Docking it, jumping to it, typing to it, or
 having its pane on screen in an attached tmux session marks it read. `]u` /

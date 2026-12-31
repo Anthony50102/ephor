@@ -16,6 +16,7 @@ import (
 	"github.com/Anthony50102/ephor/internal/agents"
 	"github.com/Anthony50102/ephor/internal/cloud"
 	"github.com/Anthony50102/ephor/internal/core"
+	"github.com/Anthony50102/ephor/internal/remote"
 	"github.com/Anthony50102/ephor/internal/store"
 	"github.com/Anthony50102/ephor/internal/summary"
 	"github.com/Anthony50102/ephor/internal/tmux"
@@ -795,7 +796,7 @@ func TestInfraCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"login() { ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o ConnectTimeout=20 -p 2299 azureuser@127.0.0.1; }",
+		`login() { ssh -o ControlMaster=auto -o "ControlPath=$ctl" -o ControlPersist=2m -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o ConnectTimeout=20 -p 2299 azureuser@127.0.0.1; }`,
 		"tunnel() { " + tunnel + " >/dev/null 2>&1; }",
 		"port='2299'",
 		`lost() { [ "$1" -eq 255 ]; }`,
@@ -2016,5 +2017,200 @@ func TestScheduledVersusActive(t *testing.T) {
 	// A check-in that is overdue says so.
 	if got := core.UntilNext(now.Add(-time.Minute), now); got != "check-in due" {
 		t.Fatalf("overdue = %q", got)
+	}
+}
+
+// remoteFrom runs cmd, unpacking batches, and returns the remoteMsg it makes.
+func remoteFrom(t *testing.T, cmd tea.Cmd) remoteMsg {
+	t.Helper()
+	var find func(tea.Cmd) (remoteMsg, bool)
+	find = func(c tea.Cmd) (remoteMsg, bool) {
+		if c == nil {
+			return remoteMsg{}, false
+		}
+		switch msg := c().(type) {
+		case remoteMsg:
+			return msg, true
+		case tea.BatchMsg:
+			for _, sub := range msg {
+				if rm, ok := find(sub); ok {
+					return rm, true
+				}
+			}
+		}
+		return remoteMsg{}, false
+	}
+	rm, ok := find(cmd)
+	if !ok {
+		t.Fatal("no poll of the machines")
+	}
+	return rm
+}
+
+func TestRemoteSessions(t *testing.T) {
+	local := session("loc", "local one", agents.Ready, time.Hour, 1)
+	h := newHarness(t, []core.Session{local}, true)
+	h.seedProject("Interp", "loc", now)
+	var pid, tid string
+	h.m.change(func(st *store.State) error {
+		p := &st.Projects[0]
+		th, _ := st.AddThread(p.ID, "Red team")
+		pid, tid = p.ID, th.ID
+		return nil
+	})
+
+	dir := t.TempDir()
+	key := url.QueryEscape("VM\x00vm-box")
+	ctl := ctlPath(dir, key)
+	if err := os.WriteFile(ctl, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.m.opt.ShellDir = dir
+	h.m.opt.SavedShells = func() []store.SavedShell {
+		return []store.SavedShell{{Key: key, Project: pid, Thread: tid}}
+	}
+	var asked []string
+	var listErr error
+	h.m.opt.ListRemote = func(_ context.Context, c string) (remote.Listing, error) {
+		asked = append(asked, c)
+		return remote.Listing{Host: "vm-box", Sessions: []remote.Session{{Key: "r1", Kind: "claude", Pane: "%4",
+			Where: "agents:2 fuzz", Window: "fuzz",
+			Info: agents.Info{Name: "fuzzer\nrm -rf ~ #(touch pwned)", State: agents.NeedsYou, Reason: "allow curl?", UpdatedAt: now}}}}, listErr
+	}
+	shells := map[string]tmux.Shell{key: {PaneID: "%9"}}
+	h.m.remoteAt = time.Time{}
+	cmd := h.send(sessionsMsg{ss: []core.Session{local}, shells: shells})
+	h.send(remoteFrom(t, cmd))
+	if len(asked) != 1 || asked[0] != ctl {
+		t.Fatalf("the machine should be asked once through its shell's socket, asked %q", asked)
+	}
+
+	// It lands in the thread the machine's shell was opened from.
+	h.m.selectSide(sideItem{kind: sideThread, pid: pid, tid: tid})
+	h.mustSee("vm-box · agents:2 fuzz")
+	if v := h.m.visible(); len(v) != 1 || v[0].Key != "r1" {
+		t.Fatalf("thread should hold only the remote session, got %v", v)
+	}
+	if v := h.m.sessionsIn(sideItem{kind: sideInbox}); len(v) != 0 {
+		t.Fatalf("a placed remote session should not be in the inbox: %v", v)
+	}
+
+	// enter opens a window attached to it through the shared connection.
+	var launched []LaunchReq
+	var tags []string
+	h.m.opt.TagShell = func(pane, k string) error { tags = append(tags, k); return nil }
+	h.m.opt.Launch = func(r LaunchReq) (string, error) {
+		launched = append(launched, r)
+		if r.BeforeType != nil {
+			_ = r.BeforeType("%20")
+		}
+		return "%20", nil
+	}
+	h.m.syncSelectionTo("r1")
+	h.m.focus = focusSessions
+	h.keys("enter")
+	if len(launched) != 1 || len(tags) != 1 || !strings.HasPrefix(tags[0], attachPrefix) {
+		t.Fatalf("enter should open one tagged attach window: launched=%v tags=%q status=%q", launched, tags, h.m.status)
+	}
+	path := strings.Trim(strings.TrimPrefix(launched[0].Command, "bash "), "'")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(body)
+	for _, want := range []string{"ControlPath=" + ctl, "ProxyCommand=false", "tmux attach-session -t %4"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("attach script is missing %q:\n%s", want, script)
+		}
+	}
+	for _, l := range strings.Split(script, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "rm -rf") {
+			t.Fatalf("a remote session name must not escape into the script:\n%s", script)
+		}
+	}
+	if out, err := exec.Command("bash", "-n", path).CombinedOutput(); err != nil {
+		t.Fatalf("attach script does not parse: %v\n%s", err, out)
+	}
+	if strings.Contains(launched[0].Window, "#") {
+		t.Fatalf("a remote name must not carry tmux formats into a window name: %q", launched[0].Window)
+	}
+	if !strings.Contains(launched[0].Window, "Interp/Red team") {
+		t.Fatalf("attach window should be named after its place, got %q", launched[0].Window)
+	}
+
+	// Typing to it reads and types into the machine's pane.
+	var calls []string
+	h.m.opt.RemoteTmux = func(c string) tmux.Client {
+		return tmux.Client{Run: func(args ...string) (string, error) {
+			calls = append(calls, c+" "+strings.Join(args, " "))
+			return "Allow curl? (y/n)", nil
+		}}
+	}
+	h.send(h.m.startReply()())
+	h.mustSee("Allow curl? (y/n)")
+	h.typeText("y")
+	h.keys("enter")
+	if len(calls) != 1 {
+		t.Fatalf("typing to a machine should wait for the background command, calls=%q", calls)
+	}
+	h.send(h.cmd())
+	h.mustSee("Sent to")
+	if want := ctl + " send-keys -t %4 -l -- y"; len(calls) < 2 || calls[len(calls)-2] != want {
+		t.Fatalf("typing should go to the machine's pane; calls=%q", calls)
+	}
+
+	// A failed poll is shown on the machine, and closing its shell drops
+	// its sessions.
+	listErr = remote.ErrTooOld
+	h.m.remoteAt = time.Time{}
+	h.send(remoteFrom(t, h.m.maybeRemote(true)))
+	if mark := ansi.Strip(h.m.remoteMark(key)); !strings.Contains(mark, "too old") {
+		t.Fatalf("machine mark should explain the failed poll, got %q", mark)
+	}
+	h.send(sessionsMsg{ss: []core.Session{local}, shells: map[string]tmux.Shell{}})
+	if _, ok := h.m.sessionByKey("r1"); ok {
+		t.Fatal("a machine whose shell closed should not keep showing its sessions")
+	}
+}
+
+func TestShellScriptSharesItsConnection(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not installed")
+	}
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	// A fake ssh that records its arguments: no master answers -O check, and
+	// the login ends the way typing exit does.
+	fake := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\ncase \"$*\" in *'-O check'*) exit 255;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctl := filepath.Join(dir, "box.ctl")
+	if err := os.WriteFile(ctl, nil, 0o600); err != nil { // left by a master that died
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "shell.sh")
+	os.WriteFile(script, []byte(reconnectScript("vm box", login{ssh: "ssh -i k azureuser@10.0.0.4", ctl: ctl})), 0o700)
+	cmd := exec.Command(bash, script)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("script failed: %v\n%s", err, out)
+	}
+	got, _ := os.ReadFile(calls)
+	lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "-O check") || !strings.Contains(lines[2], "-O exit") {
+		t.Fatalf("want check, login, then stop the master; got %q", lines)
+	}
+	for _, want := range []string{"ControlMaster=auto", "ControlPath=" + ctl, "ControlPersist=", "azureuser@10.0.0.4"} {
+		if !strings.Contains(lines[1], want) {
+			t.Fatalf("login %q is missing %s", lines[1], want)
+		}
+	}
+	if _, err := os.Stat(ctl); err == nil {
+		t.Fatal("a stale control socket should be removed before logging in")
+	}
+	if ctlPath(strings.Repeat("d", 90), "k") != "" {
+		t.Fatal("a socket path too long for Unix sockets should turn sharing off")
 	}
 }

@@ -118,13 +118,16 @@ func (m *Model) removeOfflineKeys(keys ...string) {
 		})
 	}
 	var kept []core.Session
-	for _, s := range m.sessions {
+	for _, s := range m.local {
 		if s.Offline && drop[s.Key] {
 			continue
 		}
 		kept = append(kept, s)
 	}
-	m.sessions = kept
+	m.local = kept
+	m.mergeSessions()
+	core.ApplyHolds(m.sessions, m.st.Holds)
+	m.labelSessions()
 	m.syncSelection()
 }
 

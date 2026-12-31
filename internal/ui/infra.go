@@ -191,6 +191,7 @@ type login struct {
 	tunnel, ssh string
 	port        string // local end of the tunnel
 	guess       bool   // no agent logged in this way
+	ctl         string // control socket to share the connection through, or ""
 }
 
 func (l login) line(portOpen bool) string {

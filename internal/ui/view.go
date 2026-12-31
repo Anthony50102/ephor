@@ -1138,7 +1138,7 @@ func (m Model) viewInbox(w int) page {
 			title = sBlue.Render("▸ ") + title
 		}
 		lines = append(lines, spread(title, sessWord(s, now)+sSubtle.Render(" · "+core.Ago(s.Info.UpdatedAt, now)), w))
-		loc := s.Pane.Target()
+		loc := s.Where()
 		if s.Offline {
 			loc = "saved · enter/v resume · d dismiss"
 		}
@@ -1642,7 +1642,7 @@ func (m Model) buildSessionRows(w, maxRows int) ([]string, int, []int) {
 		// Put the status dot beside the title so status and name scan in one fixation.
 		one := spread(sessDot(s, now)+" "+titleStyle.Render(trunc(s.Title(), inner-4-lipgloss.Width(right))), right, inner)
 		stWord := sessWord(s, now)
-		meta := stWord + sSubtle.Render(" · "+agentName(s.Kind)+" · "+s.Pane.Target())
+		meta := stWord + sSubtle.Render(" · "+agentName(s.Kind)+" · "+s.Where())
 		if s.Offline {
 			switch {
 			case s.Held && s.HoldReason != "":
@@ -1655,7 +1655,7 @@ func (m Model) buildSessionRows(w, maxRows int) ([]string, int, []int) {
 		} else if st == agents.OnHold && s.HoldReason != "" {
 			meta = stWord + sSubtle.Render(" · "+cleanProse(s.HoldReason))
 		}
-		if m.docked != "" && s.Pane.PaneID == m.docked {
+		if m.docked != "" && m.paneOf(s) == m.docked {
 			meta = sTeal.Render("⇄ docked") + sSubtle.Render(" · ") + meta
 		}
 		two := "  " + trunc(meta, inner-2)
@@ -1796,7 +1796,7 @@ func (m Model) detailFor(s core.Session, w int, full bool) []string {
 	if s.Offline {
 		lines = append(lines, sTeal.Render("win  ")+sText.Render(core.ResumeWindowName(s))+sSubtle.Render(" (agents pool)"))
 	} else {
-		lines = append(lines, sTeal.Render("tmux ")+sText.Render(s.Pane.Target()))
+		lines = append(lines, sTeal.Render("tmux ")+sText.Render(s.Where()))
 	}
 	lines = append(lines, sTeal.Render("dir  ")+sMuted.Render(trunc(shortPath(s.Info.Cwd), w-5)))
 	if s.Info.Repo != "" {

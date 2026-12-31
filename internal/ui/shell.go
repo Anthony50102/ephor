@@ -206,9 +206,9 @@ func (m Model) shellMark(r cloud.Row) string {
 	sh, ok := m.shells[key]
 	switch {
 	case ok && sh.PaneID != "" && sh.PaneID == m.docked:
-		return sTeal.Render("⇄ docked") + "  "
+		return sTeal.Render("⇄ docked") + "  " + m.remoteMark(key)
 	case ok && sh.PaneID != "":
-		return sTeal.Render("● shell") + "  "
+		return sTeal.Render("● shell") + "  " + m.remoteMark(key)
 	}
 	if _, off := m.offlineShells[key]; off {
 		return sSubtle.Render("◌ shell") + "  "

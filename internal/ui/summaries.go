@@ -69,7 +69,7 @@ func (m Model) summaryInput(pid string) summary.Input {
 	core.SortSessions(ss, now)
 	for _, s := range ss {
 		var thread string
-		if a, ok := m.st.Assign[s.Key]; ok && a.Thread != "" {
+		if a, ok := m.assignment(s); ok && a.Thread != "" {
 			if t := p.Thread(a.Thread); t != nil {
 				thread = t.Name
 			}

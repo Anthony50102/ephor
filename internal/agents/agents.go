@@ -45,6 +45,23 @@ func (s State) String() string {
 	return "unknown"
 }
 
+// MarshalText writes the state by name, so another Ephor reading it does
+// not depend on the order of the constants.
+func (s State) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
+
+// UnmarshalText reads a state written by MarshalText. An unknown name reads
+// as Unknown rather than failing the whole listing.
+func (s *State) UnmarshalText(b []byte) error {
+	*s = Unknown
+	for st := Offline; st <= NeedsYou; st++ {
+		if st.String() == string(b) {
+			*s = st
+			break
+		}
+	}
+	return nil
+}
+
 // Result is a finished piece of work, such as a task_complete summary.
 type Result struct {
 	At   time.Time

@@ -28,7 +28,7 @@ func (m *Model) recoverDocked() {
 			m.dockedTitle = "docked pane"
 		}
 		for _, s := range m.sessions {
-			if s.Pane.PaneID == id {
+			if m.paneOf(s) == id {
 				m.dockedTitle = s.Title()
 				break
 			}
@@ -50,6 +50,10 @@ func (m *Model) toggleDock() tea.Cmd {
 	s, ok := m.selected()
 	if ok && s.Offline {
 		return m.restoreOne(s, restoreDock)
+	}
+	if ok && s.Remote != nil {
+		m.dockRemote(s)
+		return nil
 	}
 	if m.docked != "" {
 		was := m.docked
@@ -119,7 +123,7 @@ func (m *Model) dockGone() {
 		return
 	}
 	for _, s := range m.sessions {
-		if s.Pane.PaneID == m.docked {
+		if m.paneOf(s) == m.docked {
 			return
 		}
 	}

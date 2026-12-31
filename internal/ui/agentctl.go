@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Anthony50102/ephor/internal/core"
+	"github.com/Anthony50102/ephor/internal/remote"
 	"github.com/Anthony50102/ephor/internal/store"
 	"github.com/Anthony50102/ephor/internal/tmux"
 	tea "github.com/charmbracelet/bubbletea"
@@ -57,6 +58,10 @@ func (m *Model) startLaunch() {
 func (m Model) launchDir(sc sideItem) string {
 	var best core.Session
 	for _, s := range m.sessionsIn(sc) {
+		// A session on a machine runs in that machine's folders, not ours.
+		if s.Remote != nil {
+			continue
+		}
 		if s.Info.Cwd != "" && (best.Info.Cwd == "" || s.Info.UpdatedAt.After(best.Info.UpdatedAt)) {
 			best = s
 		}
@@ -64,7 +69,7 @@ func (m Model) launchDir(sc sideItem) string {
 	if best.Info.Cwd != "" {
 		return best.Info.Cwd
 	}
-	if s, ok := m.selected(); ok && s.Info.Cwd != "" {
+	if s, ok := m.selected(); ok && s.Info.Cwd != "" && s.Remote == nil {
 		return s.Info.Cwd
 	}
 	home, _ := os.UserHomeDir()
@@ -191,13 +196,13 @@ func newUUID() string {
 // ---- typing to an agent ----
 
 func (m *Model) startReply() tea.Cmd {
-	if m.opt.Type == nil {
-		m.setErr(fmt.Errorf("typing to sessions needs tmux"))
-		return nil
-	}
 	s, ok := m.selected()
 	if !ok {
 		m.setErr(fmt.Errorf("select a session first"))
+		return nil
+	}
+	if m.opt.Type == nil && s.Remote == nil {
+		m.setErr(fmt.Errorf("typing to sessions needs tmux"))
 		return nil
 	}
 	if s.Offline {
@@ -206,6 +211,14 @@ func (m *Model) startReply() tea.Cmd {
 	}
 	m.markSeen(s)
 	m.replyPane, m.replyTitle, m.screen, m.screenErr = s.Pane.PaneID, s.Title(), "", nil
+	m.replyRemote = s.Remote
+	if s.Remote != nil {
+		if m.opt.RemoteTmux == nil || !remote.ValidPane(s.Remote.Pane) {
+			m.setErr(fmt.Errorf("typing to %s on %s is not available", s.Title(), s.Remote.Host))
+			return nil
+		}
+		m.replyPane = "remote " + s.Remote.Machine + " " + s.Remote.Pane
+	}
 	m.screenGen++
 	m.status = ""
 	m.startInput(inReply, "", "", s.Key, "")
@@ -213,10 +226,14 @@ func (m *Model) startReply() tea.Cmd {
 }
 
 func (m Model) captureScreen() tea.Cmd {
-	if m.opt.Screen == nil || m.replyPane == "" {
+	f := m.opt.Screen
+	if m.replyRemote != nil {
+		f = m.remoteScreen(m.replyRemote)
+	}
+	if f == nil || m.replyPane == "" {
 		return nil
 	}
-	pane, f, gen := m.replyPane, m.opt.Screen, m.screenGen
+	pane, gen := m.replyPane, m.screenGen
 	return func() tea.Msg {
 		text, err := f(pane)
 		return screenMsg{pane, text, err, gen}
@@ -232,16 +249,21 @@ func (m *Model) gotScreen(msg screenMsg) {
 
 func (m Model) replying() bool { return m.mode == modeInput && m.inputKind == inReply }
 
-// sendReply types text into the agent's pane and presses Enter.
-func (m *Model) sendReply(text string) {
+// sendReply types text into the agent's pane and presses Enter. Typing to
+// a session on a machine happens in the background.
+func (m *Model) sendReply(text string) tea.Cmd {
 	s, ok := m.sessionByKey(m.inputKey)
 	if !ok {
 		m.setErr(fmt.Errorf("%s has closed", m.replyTitle))
-		return
+		return nil
 	}
-	if err := m.opt.Type(m.replyPane, text); err != nil {
-		m.setErr(err)
-		return
+	typeTo := m.opt.Type
+	if m.replyRemote != nil {
+		typeTo = m.remoteType(m.replyRemote)
+	}
+	if typeTo == nil {
+		m.setErr(fmt.Errorf("typing to %s is not available", m.replyTitle))
+		return nil
 	}
 	if text != "" && s.Held {
 		m.change(func(st *store.State) error {
@@ -249,11 +271,17 @@ func (m *Model) sendReply(text string) {
 			return nil
 		})
 	}
-	if text == "" {
-		m.setStatus("Pressed Enter in " + m.replyTitle)
-	} else {
-		m.setStatus("Sent to " + m.replyTitle)
+	if m.replyRemote != nil {
+		pane, title := m.replyPane, m.replyTitle
+		m.setStatus("Sending to " + title + "…")
+		return func() tea.Msg { return sentMsg{title, text == "", typeTo(pane, text)} }
 	}
+	if err := typeTo(m.replyPane, text); err != nil {
+		m.setErr(err)
+		return nil
+	}
+	m.gotSent(sentMsg{title: m.replyTitle, enter: text == ""})
+	return nil
 }
 
 // viewScreen shows the bottom of the agent's terminal while typing to it.

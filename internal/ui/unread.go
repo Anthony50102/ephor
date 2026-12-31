@@ -79,7 +79,7 @@ func (m *Model) autoSeen() {
 		if !m.isUnread(s) {
 			continue
 		}
-		if (m.docked != "" && s.Pane.PaneID == m.docked) || s.Pane.OnScreen() {
+		if (m.docked != "" && m.paneOf(s) == m.docked) || s.Pane.OnScreen() {
 			seen = append(seen, s)
 		}
 	}

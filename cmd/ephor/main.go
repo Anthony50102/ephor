@@ -16,6 +16,7 @@ import (
 
 	"github.com/Anthony50102/ephor/internal/cloud"
 	"github.com/Anthony50102/ephor/internal/core"
+	"github.com/Anthony50102/ephor/internal/remote"
 	"github.com/Anthony50102/ephor/internal/store"
 	"github.com/Anthony50102/ephor/internal/summary"
 	"github.com/Anthony50102/ephor/internal/tmux"
@@ -41,6 +42,7 @@ func main() {
 Commands:
   (none)                            open the control panel
   list [--json]                     print discovered (and recoverable offline) sessions
+  list --full                       print live sessions for another Ephor to show (used over ssh)
   restore [--all] [--dry-run] [project]
                                     resume offline sessions from the previous tmux server into agents
   summarize [--dry-run] <project>   write one project's summary now, or print the prompt
@@ -106,6 +108,12 @@ Flags:
 			fail(tmux.ExecAttach(*target))
 		}
 	case "list":
+		if fs.Arg(1) == "--full" {
+			if err := listFull(src, st, snapPath); err != nil {
+				fail(err)
+			}
+			return
+		}
 		if err := list(src, st, snapPath, fs.Arg(1) == "--json"); err != nil {
 			fail(err)
 		}
@@ -201,6 +209,19 @@ func list(src core.Sources, st *store.State, snapPath string, jsonOut bool) erro
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", stateLabel(s, now), core.Ago(s.Info.UpdatedAt, now), target, s.Kind, s.Title(), p)
 	}
 	return w.Flush()
+}
+
+// listFull prints this machine's live sessions with everything another
+// Ephor needs to show them. An Ephor on your workstation runs it over a
+// machine shell's ssh connection.
+func listFull(src core.Sources, st *store.State, snapPath string) error {
+	now := time.Now()
+	ss, err := core.DiscoverWithSnapshot(src, snapPath, now, st.Assigned)
+	if err != nil {
+		return err
+	}
+	host, _ := os.Hostname()
+	return remote.Encode(os.Stdout, host, ss)
 }
 
 func restoreCLI(src core.Sources, st *store.State, snapPath string, args []string) error {

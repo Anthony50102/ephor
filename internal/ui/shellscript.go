@@ -26,16 +26,49 @@ func withKeepAlive(login string) string {
 	if strings.Contains(login, "ServerAliveInterval") {
 		return login
 	}
+	return withSSHOpts(login, keepAlive)
+}
+
+// muxOpts make a machine shell's login the master of a shared connection,
+// with its control socket at "$ctl" in the script. Ephor reads the
+// machine's sessions and opens their windows through that socket instead
+// of logging in again. ControlPersist backgrounds the master so the script
+// can stop it with ssh -O exit; the timeout only matters if the script is
+// killed before it can, and keeps the master from lingering after its last
+// user leaves.
+const muxOpts = `-o ControlMaster=auto -o "ControlPath=$ctl" -o ControlPersist=2m`
+
+// withSSHOpts puts opts into an ssh or az ssh command, where ssh reads them.
+func withSSHOpts(login, opts string) string {
 	if strings.HasPrefix(login, "az ssh ") {
 		if strings.Contains(login, " -- ") {
-			return login + " " + keepAlive
+			return login + " " + opts
 		}
-		return login + " -- " + keepAlive
+		return login + " -- " + opts
 	}
 	if rest, ok := strings.CutPrefix(login, "ssh "); ok {
-		return "ssh " + keepAlive + " " + rest
+		return "ssh " + opts + " " + rest
 	}
 	return login
+}
+
+// maxCtlPath keeps a control socket path short enough for a Unix socket
+// once ssh adds the 17-character suffix it uses while creating it.
+const maxCtlPath = 86
+
+// ctlPath is where a machine shell's control socket lives, or "" when the
+// state directory is too deep for one.
+func ctlPath(dir, key string) string {
+	if dir == "" {
+		return ""
+	}
+	h := fnv.New32a()
+	h.Write([]byte(key))
+	p := filepath.Join(dir, fmt.Sprintf("%08x.ctl", h.Sum32()))
+	if len(p) > maxCtlPath {
+		return ""
+	}
+	return p
 }
 
 // reconnectScript is the bash that keeps a shell on r open.
@@ -55,14 +88,19 @@ func reconnectScript(title string, l login) string {
 	if l.tunnel != "" {
 		port = l.port
 	}
+	ssh := withKeepAlive(l.ssh)
+	if l.ctl != "" && !strings.Contains(ssh, "ControlPath") {
+		ssh = withSSHOpts(ssh, muxOpts)
+	}
 	return `#!/usr/bin/env bash
-# Written by ephor: keeps a shell open on ` + title + ` and reconnects when the
+# Written by ephor: keeps a shell open on ` + oneLine(title) + ` and reconnects when the
 # connection drops. Type exit on the machine to stop; ctrl-c stops it while it
 # waits to reconnect.
 name=` + shellQuote(title) + `
 port=` + shellQuote(port) + `
+ctl=` + shellQuote(l.ctl) + `
 tunnel() { ` + tunnel + `; }
-login() { ` + withKeepAlive(l.ssh) + `; }
+login() { ` + ssh + `; }
 lost() { ` + lost + `; }
 
 t=
@@ -70,8 +108,13 @@ t=
 # only the subshell would leave the tunnel holding the port.
 kill_tree() { local c; for c in $(pgrep -P "$1"); do kill_tree "$c"; done; kill "$1" 2>/dev/null; }
 stop_tunnel() { if [ -n "$t" ]; then kill_tree "$t"; t=; fi; }
-trap stop_tunnel EXIT
+# The shared connection's master runs in the background; stop it with us.
+# A socket left by a master that died is removed so a new one can start.
+mux_stop() { [ -z "$ctl" ] || ssh -o "ControlPath=$ctl" -O exit ephor-machine >/dev/null 2>&1; }
+mux_clear() { [ -z "$ctl" ] || ssh -o "ControlPath=$ctl" -O check ephor-machine >/dev/null 2>&1 || rm -f "$ctl"; }
+trap 'mux_stop; stop_tunnel' EXIT
 trap 'exit 130' INT TERM
+trap 'exit 129' HUP
 port_open() { [ -n "$port" ] && (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; }
 
 wait_s=5
@@ -82,12 +125,14 @@ while :; do
 		t=$!
 		for _ in $(seq 30); do port_open && break; sleep 1; done
 	fi
+	mux_clear
 	start=$SECONDS
 	login
 	rc=$?
 	lost "$rc" || exit "$rc"
 	# Drop our tunnel too: a Bastion token lasts about an hour, and a fresh
 	# tunnel is what fixes a connection that stopped answering.
+	mux_stop
 	stop_tunnel
 	if [ $((SECONDS - start)) -ge 60 ]; then
 		wait_s=5
@@ -122,6 +167,7 @@ func (m Model) writeShellScript(r cloud.Row, l login) (string, error) {
 		return "", err
 	}
 	path := scriptPath(m.opt.ShellDir, shellTitle(r), shellKey(r))
+	l.ctl = ctlPath(m.opt.ShellDir, shellKey(r))
 	if err := os.WriteFile(path, []byte(reconnectScript(shellTitle(r), l)), 0o700); err != nil {
 		return "", err
 	}

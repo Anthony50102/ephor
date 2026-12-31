@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/Anthony50102/ephor/internal/agents"
 	"github.com/Anthony50102/ephor/internal/cloud"
 	"github.com/Anthony50102/ephor/internal/core"
+	"github.com/Anthony50102/ephor/internal/remote"
 	"github.com/Anthony50102/ephor/internal/store"
 	"github.com/Anthony50102/ephor/internal/summary"
 	"github.com/Anthony50102/ephor/internal/tmux"
@@ -130,6 +132,15 @@ type Options struct {
 	SyncShells   func(live map[string]tmux.Shell) []store.SavedShell
 	SaveShell    func(store.SavedShell)
 	ForgetShells func(keys ...string)
+	// SavedShells lists every remembered machine shell, live or not, so
+	// sessions found on a machine land where its shell was opened.
+	SavedShells func() []store.SavedShell
+
+	// ListRemote asks the machine behind an ssh control socket for its
+	// sessions, and RemoteTmux drives that machine's tmux. Nil turns
+	// sessions on other machines off.
+	ListRemote func(ctx context.Context, ctl string) (remote.Listing, error)
+	RemoteTmux func(ctl string) tmux.Client
 
 	// RenameWindow renames a tmux window and SetHomeName changes the window
 	// name a docked pane returns to. Nil turns window renaming off.
@@ -166,7 +177,11 @@ type Model struct {
 	st    *store.State
 	stamp string
 
-	sessions   []core.Session
+	sessions   []core.Session           // local and remote, merged
+	local      []core.Session           // from the last local discovery
+	remote     map[string]remoteMachine // last poll, by machine shell key
+	remoteBusy bool
+	remoteAt   time.Time
 	loaded     bool
 	loadErr    error
 	refreshing bool
@@ -219,12 +234,13 @@ type Model struct {
 	kube       map[string]cloud.Kube // by card ID
 	kubeBusy   map[string]bool
 
-	wantKey    string // select this session once it appears
-	replyPane  string
-	replyTitle string
-	screen     string
-	screenErr  error
-	screenGen  int
+	wantKey     string // select this session once it appears
+	replyPane   string
+	replyTitle  string
+	replyRemote *core.Remote // set when typing to a session on a machine
+	screen      string
+	screenErr   error
+	screenGen   int
 
 	viewedPID string
 	newSince  map[string]time.Time
@@ -381,11 +397,24 @@ func Run(src core.Sources, opt Options) (*tmux.Pane, error) {
 				return true, nil
 			})
 		}
+		opt.SavedShells = func() []store.SavedShell {
+			snap, err := store.LoadSnapshot(snapPath)
+			if err != nil {
+				return nil
+			}
+			return snap.Shells
+		}
 		opt.ForgetShells = func(keys ...string) {
 			_, _ = store.UpdateSnapshot(snapPath, func(s *store.Snapshot) (bool, error) {
 				return s.DismissShells(keys...), nil
 			})
 		}
+	}
+	opt.ListRemote = func(ctx context.Context, ctl string) (remote.Listing, error) {
+		return remote.List(ctx, remote.SSH, ctl)
+	}
+	opt.RemoteTmux = func(ctl string) tmux.Client {
+		return remote.Tmux(context.Background(), remote.SSH, ctl)
 	}
 	opt.RenameWindow = src.Tmux.RenameWindow
 	opt.SetHomeName = src.Tmux.SetHomeName
@@ -536,6 +565,11 @@ func (m Model) scope() sideItem { return m.side[m.sideIdx] }
 
 func (m Model) assignment(s core.Session) (store.Assignment, bool) {
 	a, ok := m.st.Assign[s.Key]
+	if !ok && s.Remote != nil && s.Remote.Project != "" {
+		// Until you move it, a session on a machine belongs where the
+		// machine's shell was opened.
+		a, ok = store.Assignment{Project: s.Remote.Project, Thread: s.Remote.Thread}, true
+	}
 	if ok && m.st.Project(a.Project) == nil {
 		return a, false
 	}
@@ -575,7 +609,7 @@ func (m Model) visible() []core.Session {
 	f := strings.ToLower(m.filter)
 	var out []core.Session
 	for _, s := range all {
-		hay := strings.ToLower(s.Title() + " " + s.Pane.WindowName + " " + s.Info.Ask + " " + s.Info.Repo)
+		hay := strings.ToLower(s.Title() + " " + s.Pane.WindowName + " " + s.Where() + " " + s.Info.Ask + " " + s.Info.Repo)
 		if strings.Contains(hay, f) {
 			out = append(out, s)
 		}
@@ -686,11 +720,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loaded = true
 		m.loadErr = msg.err
 		if msg.err == nil {
-			m.sessions = msg.ss
+			m.local = msg.ss
 		}
 		if msg.shells != nil {
 			m.shells = msg.shells
 		}
+		m.mergeSessions()
 		if msg.synced {
 			m.offlineShells = map[string]store.SavedShell{}
 			for _, sh := range msg.offline {
@@ -716,7 +751,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
-		return m, tea.Batch(m.maybeSummarize(), m.scanCloud())
+		return m, tea.Batch(m.maybeSummarize(), m.scanCloud(), m.maybeRemote(false))
+	case remoteMsg:
+		m.gotRemote(msg)
+		return m, nil
+	case sentMsg:
+		m.gotSent(msg)
+		return m, nil
 	case screenMsg:
 		m.gotScreen(msg)
 		if !m.replying() || msg.gen != m.screenGen {
@@ -769,7 +810,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tickMsg:
-		cmds := []tea.Cmd{tick(), m.maybePrices(), m.maybeKube(false)}
+		cmds := []tea.Cmd{tick(), m.maybePrices(), m.maybeKube(false), m.maybeRemote(false)}
 		if !m.refreshing {
 			m.refreshing = true
 			cmds = append(cmds, m.refresh())
@@ -885,6 +926,10 @@ func (m Model) jump() (tea.Model, tea.Cmd) {
 	}
 	if s.Offline {
 		return m, m.restoreOne(s, restoreJump)
+	}
+	if s.Remote != nil {
+		m.jumpRemote(s)
+		return m, nil
 	}
 	if m.opt.Jump == nil {
 		m.markSeen(s)
@@ -1124,9 +1169,9 @@ func (m Model) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		if m.inputKind == inReply {
-			m.sendReply(strings.TrimSpace(m.input.Value()))
+			cmd := m.sendReply(strings.TrimSpace(m.input.Value()))
 			m.input.SetValue("")
-			return m, nil
+			return m, cmd
 		}
 		m.mode = modeNormal
 		m.input.Blur()

@@ -39,6 +39,30 @@ type Session struct {
 	// Label is a display name that overrides the agent's own name, such as
 	// the name without the project prefix Ephor added to it.
 	Label string
+	// Remote is set for a session running on another machine, read through
+	// that machine's shell. Its Pane is then empty apart from the window
+	// name: pane IDs belong to the machine's tmux, not this one.
+	Remote *Remote
+}
+
+// Remote says where a session on another machine runs and how to reach it.
+type Remote struct {
+	Machine string // key of the machine's shell
+	Host    string // machine name for display
+	Ctl     string // ssh control socket of the machine's shell
+	Pane    string // pane ID in the machine's tmux
+	Target  string // session:window in the machine's tmux
+	// Project and Thread are where the session belongs until you move it:
+	// the scope the machine's shell was opened from.
+	Project, Thread string
+}
+
+// Where is the session's tmux location, with the machine for a remote one.
+func (s Session) Where() string {
+	if s.Remote != nil {
+		return s.Remote.Host + " · " + s.Remote.Target
+	}
+	return s.Pane.Target()
 }
 
 // Title is the best short name for the session.

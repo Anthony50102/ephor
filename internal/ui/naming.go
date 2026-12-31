@@ -173,7 +173,7 @@ func (m *Model) reconcileNames() {
 	typed := 0
 	var learned map[string]store.AutoName
 	for _, s := range m.sessions {
-		if s.Offline || s.Info.ID == "" {
+		if s.Offline || s.Info.ID == "" || s.Remote != nil {
 			continue
 		}
 		base := m.sessionBase(s)
